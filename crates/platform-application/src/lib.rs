@@ -1,7 +1,16 @@
-use std::future::Future;
+mod commands;
+mod queries;
 
-use platform_domain::{Slug, Workload};
+use platform_domain::Slug;
 use thiserror::Error;
+
+pub use commands::{
+    Claim, Command, CommandIdentity, CommandOutcome, CommandTransaction, EventRecord, EventStore,
+    Intent, WorkloadCommands,
+};
+pub use queries::{
+    EventPage, EventPageRequest, ProjectedWorkload, WorkloadProjection, WorkloadQueries,
+};
 
 #[derive(Debug, Error)]
 pub enum CatalogError {
@@ -9,46 +18,32 @@ pub enum CatalogError {
     InvalidName,
     #[error("invalid workload owner")]
     InvalidOwner,
+    #[error("manifest name does not match the target workload")]
+    NameMismatch,
     #[error("workload already exists")]
     Conflict,
     #[error("workload not found")]
     NotFound,
+    #[error("workload has no manifest")]
+    ManifestNotFound,
+    #[error("expected stream version must be positive")]
+    InvalidExpectedVersion,
+    #[error("stream version does not match the expected version")]
+    StaleVersion,
+    #[error("command ID is already bound to a different command")]
+    CommandIdConflict,
+    #[error("invalid history cursor or page size")]
+    InvalidPage,
     #[error("catalog storage failed")]
     Storage(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
-pub trait WorkloadRepository: Send + Sync {
-    fn insert(&self, workload: &Workload) -> impl Future<Output = Result<(), CatalogError>> + Send;
-
-    fn find(
-        &self,
-        name: &Slug,
-    ) -> impl Future<Output = Result<Option<Workload>, CatalogError>> + Send;
+impl CatalogError {
+    pub fn storage(error: impl std::error::Error + Send + Sync + 'static) -> Self {
+        Self::Storage(Box::new(error))
+    }
 }
 
-pub struct WorkloadCatalog<R> {
-    repository: R,
-}
-
-impl<R: WorkloadRepository> WorkloadCatalog<R> {
-    pub fn new(repository: R) -> Self {
-        Self { repository }
-    }
-
-    pub async fn register(&self, name: String, owner: String) -> Result<Workload, CatalogError> {
-        let workload = Workload {
-            name: Slug::parse(name).map_err(|_| CatalogError::InvalidName)?,
-            owner: Slug::parse(owner).map_err(|_| CatalogError::InvalidOwner)?,
-        };
-        self.repository.insert(&workload).await?;
-        Ok(workload)
-    }
-
-    pub async fn get(&self, name: String) -> Result<Workload, CatalogError> {
-        let name = Slug::parse(name).map_err(|_| CatalogError::InvalidName)?;
-        self.repository
-            .find(&name)
-            .await?
-            .ok_or(CatalogError::NotFound)
-    }
+fn workload_name(value: String) -> Result<Slug, CatalogError> {
+    Slug::parse(value).map_err(|_| CatalogError::InvalidName)
 }

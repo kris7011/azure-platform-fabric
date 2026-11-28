@@ -17,6 +17,10 @@ const HEADER: HeaderName = HeaderName::from_static("x-correlation-id");
 pub struct CorrelationId(Uuid);
 
 impl CorrelationId {
+    pub fn value(self) -> Uuid {
+        self.0
+    }
+
     pub fn error(self, kind: ErrorKind) -> ApiError {
         ApiError::new(kind, self.0)
     }
@@ -49,11 +53,19 @@ pub async fn correlate(mut request: Request, next: Next) -> Response {
 }
 
 fn supplied_id(headers: &HeaderMap) -> Option<Uuid> {
-    let values = headers.get_all(HEADER);
+    single_header(headers, HEADER.as_str()).and_then(hyphenated_uuid)
+}
+
+pub fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let values = headers.get_all(name);
     let mut values = values.iter();
-    let id = values.next()?.to_str().ok()?;
-    if id.len() != 36 || values.next().is_some() {
+    let first = values.next()?.to_str().ok()?;
+    values.next().is_none().then_some(first)
+}
+
+pub fn hyphenated_uuid(value: &str) -> Option<Uuid> {
+    if value.len() != 36 {
         return None;
     }
-    Uuid::try_parse(id).ok()
+    Uuid::try_parse(value).ok()
 }

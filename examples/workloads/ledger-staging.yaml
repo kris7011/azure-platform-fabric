@@ -1,0 +1,7 @@
+apiVersion: platform.fabric/v1
+kind: Workload
+metadata:
+  name: synthetic-ledger
+  owner: demo-ledger-team
+spec:
+  environment: staging

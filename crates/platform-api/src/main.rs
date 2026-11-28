@@ -18,13 +18,41 @@ async fn main() -> ExitCode {
     };
     init_logging(filter);
 
-    match run().await {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let result = match args.as_slice() {
+        [] => run().await,
+        [command] if command == "rebuild-projection" => rebuild_projection().await,
+        _ => Err("Usage: platform-api [rebuild-projection]".into()),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "API exited");
             ExitCode::FAILURE
         }
     }
+}
+
+async fn rebuild_projection() -> Result<(), Box<dyn Error>> {
+    let config = ApiConfig::from_env()?;
+    let database = Postgres::connect(&config)
+        .await
+        .map_err(|_| "PostgreSQL connection failed")?;
+    let result = database.rebuild_projection().await;
+    database.close().await;
+    match result {
+        Ok(workloads) => tracing::info!(workloads, "workload projection rebuilt"),
+        Err(error) => {
+            // Storage errors may include stored values. Report only known safe replay diagnostics.
+            if let platform_application::CatalogError::Storage(source) = error
+                && let Some(event_error) = source.downcast_ref::<platform_domain::EventError>()
+            {
+                tracing::error!(%event_error, "event history could not be decoded or applied");
+            }
+            return Err("workload projection rebuild failed".into());
+        }
+    }
+    Ok(())
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {

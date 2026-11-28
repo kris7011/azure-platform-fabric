@@ -13,6 +13,7 @@ axum.workspace = true
 platform-application.workspace = true
 platform-domain.workspace = true
 platform-infrastructure.workspace = true
+saphyr-parser.workspace = true
 serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true

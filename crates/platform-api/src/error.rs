@@ -8,10 +8,23 @@ use platform_application::CatalogError;
 use serde::Serialize;
 use uuid::Uuid;
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum ErrorKind {
     InvalidName,
     InvalidOwner,
     InvalidJson,
+    InvalidYaml(&'static str),
+    UnsupportedManifestVersion,
+    UnsupportedManifestKind,
+    InvalidEnvironment,
+    YamlMediaType,
+    InvalidCommandId,
+    InvalidExpectedVersion,
+    NameMismatch,
+    StaleVersion,
+    CommandIdConflict,
+    InvalidPage,
+    ManifestNotFound,
     UnsupportedMediaType,
     PayloadTooLarge,
     Conflict,
@@ -29,6 +42,12 @@ impl From<CatalogError> for ErrorKind {
             CatalogError::InvalidOwner => Self::InvalidOwner,
             CatalogError::Conflict => Self::Conflict,
             CatalogError::NotFound => Self::WorkloadNotFound,
+            CatalogError::ManifestNotFound => Self::ManifestNotFound,
+            CatalogError::NameMismatch => Self::NameMismatch,
+            CatalogError::InvalidExpectedVersion => Self::InvalidExpectedVersion,
+            CatalogError::StaleVersion => Self::StaleVersion,
+            CatalogError::CommandIdConflict => Self::CommandIdConflict,
+            CatalogError::InvalidPage => Self::InvalidPage,
             CatalogError::Storage(_) => Self::Internal,
         }
     }
@@ -88,6 +107,62 @@ impl IntoResponse for ApiError {
                 StatusCode::BAD_REQUEST,
                 "invalid_json",
                 "Provide a JSON object with string fields name and owner.",
+            ),
+            InvalidYaml(message) => (StatusCode::BAD_REQUEST, "invalid_manifest", message),
+            UnsupportedManifestVersion => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported_manifest_version",
+                "Use apiVersion platform.fabric/v1.",
+            ),
+            UnsupportedManifestKind => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported_manifest_kind",
+                "Use kind Workload.",
+            ),
+            InvalidEnvironment => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_environment",
+                "Environment must be development, staging or production.",
+            ),
+            YamlMediaType => (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_media_type",
+                "Use Content-Type: application/yaml.",
+            ),
+            InvalidCommandId => (
+                StatusCode::BAD_REQUEST,
+                "invalid_command_id",
+                "Send one hyphenated, non-nil UUID in X-Command-Id.",
+            ),
+            InvalidExpectedVersion => (
+                StatusCode::BAD_REQUEST,
+                "invalid_expected_version",
+                "For PUT, send one positive integer in X-Expected-Stream-Version. POST always expects version zero.",
+            ),
+            NameMismatch => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "manifest_name_mismatch",
+                "metadata.name must match the workload name in the URL.",
+            ),
+            StaleVersion => (
+                StatusCode::CONFLICT,
+                "stale_stream_version",
+                "The workload has changed. Read its current version before submitting a new command.",
+            ),
+            CommandIdConflict => (
+                StatusCode::CONFLICT,
+                "command_id_conflict",
+                "This command ID is already associated with different intent or an expected version.",
+            ),
+            InvalidPage => (
+                StatusCode::BAD_REQUEST,
+                "invalid_event_page",
+                "Use after_version of zero or greater and limit from 1 to 50.",
+            ),
+            ManifestNotFound => (
+                StatusCode::NOT_FOUND,
+                "manifest_not_found",
+                "This workload has no manifest. Attach one with PUT.",
             ),
             UnsupportedMediaType => (
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
