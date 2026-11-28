@@ -19,4 +19,5 @@ trap cleanup EXIT
 docker compose --profile worker config --quiet
 "${compose[@]}" config --quiet
 "${compose[@]}" up --build --detach --wait --wait-timeout 90 db
-cargo test --locked -p platform-api --test postgres -- --ignored
+cargo test --locked --workspace --all-features -- --ignored
+node scripts/smoke.mjs

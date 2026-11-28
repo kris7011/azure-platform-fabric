@@ -11,6 +11,10 @@ $allowedWorkspace = @{
     'platform-worker' = @('platform-infrastructure')
 }
 $innerCrates = @('platform-domain', 'platform-application')
+$allowedExternal = @{
+    'platform-domain' = @('thiserror')
+    'platform-application' = @('thiserror', 'uuid')
+}
 $members = @($workspace.packages.name)
 
 foreach ($package in $workspace.packages) {
@@ -23,7 +27,7 @@ foreach ($package in $workspace.packages) {
         if ($target -in $members -and $target -notin $allowedWorkspace[$name]) {
             throw "$name may not depend on workspace crate $target."
         }
-        if ($name -in $innerCrates -and $target -notin $members -and $target -ne 'thiserror') {
+        if ($name -in $innerCrates -and $target -notin $members -and $target -notin $allowedExternal[$name]) {
             throw "Review external dependency $target before adding it to $name."
         }
     }

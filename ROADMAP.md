@@ -1,11 +1,11 @@
 # Roadmap
 
-Only Phase 1 is implemented. Later phases describe intended deliverables and acceptance criteria. The local development path remains subscription-free across phases. Cloud work is opt-in and requires explicit approval for the target tenant, subscription and operation.
+Phases 1 and 2 implement the local foundation and declarative intent. Phases 3–7 describe intended deliverables and acceptance criteria. The local development path remains subscription-free across phases. Cloud work is opt-in and requires explicit approval for the target tenant, subscription and operation.
 
 | Phase | Status | Planned outcome |
 | --- | --- | --- |
 | 1. Platform foundation | Implemented | Rust workspace, workload catalog, PostgreSQL, operational HTTP contract, Docker and build pipelines |
-| 2. Declarative intent | Planned next | Versioned YAML manifests, CQRS, event sourcing and replayable query models |
+| 2. Declarative intent | Implemented locally | Versioned YAML manifests, CQRS, event sourcing and replayable query models |
 | 3. Durable execution | Planned | Transactional outbox, job processing, retries, reconciliation and failure drills |
 | 4. Azure landing zones | Planned | Bicep modules, Azure networking, identity and an explicitly approved deployment path |
 | 5. Governance and cost | Planned | Azure Policy, ISO/IEC 27001 mappings, audit evidence and FinOps |
@@ -18,9 +18,9 @@ Register and retrieve a workload with a validated name and owner. Use the Rust w
 
 ## Phase 2 — Declarative intent
 
-Define a small versioned manifest for one workload kind. Set input size and parsing limits and validate syntax, version, and domain semantics before writing any state. Define command identity, optimistic stream versioning, event schemas and a replayable workload projection in PostgreSQL. Decide how existing catalog rows become initial events without losing ownership. Preserve the catalog read contract during the transition.
+The API accepts `platform.fabric/v1` YAML for one workload kind. Commands use durable receipts and expected stream versions. Queries read a synchronously updated PostgreSQL projection, with event history available through version-cursor pagination. Phase 1 ownership is backfilled as one deterministic registration event per workload. The catalog HTTP contract remains compatible. [API and cutover](docs/declarative-intent.md)
 
-Exit criteria include a valid manifest flowing from submission to query, deterministic projection rebuild, an actionable validation error, and a stale write rejected in a concurrency test. The whole path runs locally.
+The local exit criteria are a manifest flowing from submission to query, deterministic projection rebuild, actionable validation errors, and stale writes rejected under concurrency. The [competency matrix](docs/competency-matrix.md) links the implementation and tests. Phase 2 hosted CI is pending.
 
 ## Phase 3 — Durable execution
 

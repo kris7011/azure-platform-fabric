@@ -5,14 +5,14 @@ use std::time::Duration;
 use axum::{
     Router,
     body::Body,
-    http::{Request, StatusCode},
+    http::{Method, Request, StatusCode},
 };
 use platform_infrastructure::postgres::Postgres;
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
-use support::{assert_error, get, post, send};
+use support::{assert_error, get, post, send, yaml};
 
 async fn router_without_database() -> Router {
     let pool = PgPoolOptions::new()
@@ -127,4 +127,73 @@ async fn hides_storage_failure_details_in_http_errors() {
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_error(&headers, &body, "internal_error");
     assert_eq!(body["error"]["message"], "An internal operation failed.");
+}
+
+#[tokio::test]
+async fn validates_manifest_transport_and_history_bounds_before_storage() {
+    let router = router_without_database().await;
+    let path = "/v1/workload-manifests";
+    let command = Uuid::new_v4();
+    let mut duplicate = yaml(Method::POST, path, command, "anything");
+    duplicate
+        .headers_mut()
+        .append("x-command-id", command.to_string().parse().unwrap());
+
+    for (request, expected_status, code) in [
+        (
+            Request::post(path).body(Body::empty()).unwrap(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported_media_type",
+        ),
+        (duplicate, StatusCode::BAD_REQUEST, "invalid_command_id"),
+        (
+            yaml(Method::POST, path, Uuid::nil(), "anything"),
+            StatusCode::BAD_REQUEST,
+            "invalid_command_id",
+        ),
+        (
+            yaml(Method::POST, path, command, "x".repeat(4097)),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "payload_too_large",
+        ),
+        (
+            yaml(Method::POST, path, command, "apiVersion: ["),
+            StatusCode::BAD_REQUEST,
+            "invalid_manifest",
+        ),
+        (
+            yaml(
+                Method::PUT,
+                "/v1/workloads/ledger/manifest",
+                command,
+                "anything",
+            ),
+            StatusCode::BAD_REQUEST,
+            "invalid_expected_version",
+        ),
+        (
+            get("/v1/workloads/ledger/events?limit=51"),
+            StatusCode::BAD_REQUEST,
+            "invalid_event_page",
+        ),
+        (
+            get("/v1/workloads/ledger/events?after_version=-1"),
+            StatusCode::BAD_REQUEST,
+            "invalid_event_page",
+        ),
+        (
+            get("/v1/workloads/ledger/events?after_version=1&after_version=2"),
+            StatusCode::BAD_REQUEST,
+            "invalid_event_page",
+        ),
+        (
+            get("/v1/workloads/ledger/events?extra=1"),
+            StatusCode::BAD_REQUEST,
+            "invalid_event_page",
+        ),
+    ] {
+        let (status, headers, body) = send(&router, request).await;
+        assert_eq!(status, expected_status);
+        assert_error(&headers, &body, code);
+    }
 }

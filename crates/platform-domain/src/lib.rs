@@ -2,6 +2,9 @@ use std::fmt;
 
 use thiserror::Error;
 
+mod intent;
+pub use intent::{Aggregate, Environment, Event, EventError, EventKind, Manifest};
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Slug(String);
 
@@ -37,7 +40,7 @@ impl fmt::Display for Slug {
     }
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Workload {
     pub name: Slug,
     pub owner: Slug,

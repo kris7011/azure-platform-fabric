@@ -1,5 +1,7 @@
 mod correlation;
 mod error;
+mod intent;
+mod manifest;
 
 use std::{sync::Arc, time::Duration};
 
@@ -13,21 +15,23 @@ use axum::{
 };
 use correlation::{CorrelationId, correlate};
 use error::{ApiError, ErrorKind};
-use platform_application::WorkloadCatalog;
+use platform_application::{WorkloadCommands, WorkloadQueries};
 use platform_domain::Workload;
 use platform_infrastructure::postgres::Postgres;
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
 struct AppState {
-    catalog: WorkloadCatalog<Postgres>,
+    commands: WorkloadCommands<Postgres>,
+    queries: WorkloadQueries<Postgres>,
     database: Postgres,
     readiness_timeout: Duration,
 }
 
 pub fn app(database: Postgres, readiness_timeout: Duration) -> Router {
     let state = Arc::new(AppState {
-        catalog: WorkloadCatalog::new(database.clone()),
+        commands: WorkloadCommands::new(database.clone()),
+        queries: WorkloadQueries::new(database.clone()),
         database,
         readiness_timeout,
     });
@@ -37,6 +41,12 @@ pub fn app(database: Postgres, readiness_timeout: Duration) -> Router {
         .route("/health/ready", get(ready))
         .route("/v1/workloads", post(register))
         .route("/v1/workloads/{name}", get(get_workload))
+        .route("/v1/workload-manifests", post(intent::submit))
+        .route(
+            "/v1/workloads/{name}/manifest",
+            get(intent::get_manifest).put(intent::update),
+        )
+        .route("/v1/workloads/{name}/events", get(intent::history))
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(4 * 1024))
@@ -102,8 +112,8 @@ async fn register(
 ) -> Result<impl IntoResponse, ApiError> {
     let Json(input) = payload.map_err(|rejection| id.error(ErrorKind::from(rejection)))?;
     let workload = state
-        .catalog
-        .register(input.name, input.owner)
+        .commands
+        .register(input.name, input.owner, id.value())
         .await
         .map_err(|error| id.error(ErrorKind::from(error)))?;
     let location = format!("/v1/workloads/{}", workload.name);
@@ -122,7 +132,7 @@ async fn get_workload(
 ) -> Result<Json<WorkloadResponse>, ApiError> {
     let Path(name) = path.map_err(|_| id.error(ErrorKind::InvalidName))?;
     let workload = state
-        .catalog
+        .queries
         .get(name)
         .await
         .map_err(|error| id.error(ErrorKind::from(error)))?;

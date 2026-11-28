@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { runPhase2Demo } from './phase2-demo.mjs';
 
 const execute = promisify(execFile);
 const project = `fabric-smoke-${randomBytes(8).toString('hex')}`;
@@ -73,7 +74,8 @@ async function smoke() {
 
   assert.equal(query('SELECT current_database()'), 'fabric');
   assert.equal(query('SELECT EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version = 1 AND success)'), 't');
-  assert.equal(query("SELECT to_regclass('public.workloads')"), 'workloads');
+  assert.equal(query('SELECT EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version = 2 AND success)'), 't');
+  assert.equal(query("SELECT to_regclass('public.workload_projection')"), 'workload_projection');
   const database = compose('ps', '--quiet', 'db');
   assert.equal(docker('inspect', '--format', '{{len .HostConfig.PortBindings}}', database), '0');
   const api = compose('ps', '--quiet', 'api');
@@ -123,6 +125,7 @@ async function smoke() {
     headers: {'X-Correlation-Id': markerId},
   })).body.error.code, 'route_not_found');
   console.log('HTTP contract, migrations, and container boundaries passed.');
+  const intent = await runPhase2Demo(base, () => compose('exec', '-T', 'api', 'platform-api', 'rebuild-projection'));
 
   compose('stop', 'db');
   assert.equal((await request('GET', '/health/live', 200)).body.status, 'live');
@@ -147,12 +150,12 @@ async function smoke() {
   releaseTable('smoke-migration-lock');
   console.log('Shutdown during migration passed.');
 
-  await lockTable('workloads', 'smoke-workload-lock');
+  await lockTable('workload_projection', 'smoke-workload-lock');
   const drainId = randomUUID();
   const draining = request('GET', recordPath, 200, {headers: {'X-Correlation-Id': drainId}});
   // Keep early failures handled until the request and shutdown are awaited together.
   void draining.catch(() => {});
-  await waitForBlockedQuery('workloads');
+  await waitForBlockedQuery('workload_projection');
   const stopping = execute('docker', ['stop', '--time', '15', api], options);
   void stopping.catch(() => {});
   await waitFor(() => docker('logs', api).includes('shutdown requested'), 'API did not receive SIGTERM', 8_000);
@@ -174,7 +177,7 @@ async function smoke() {
   const drainedLog = entries.findIndex(entry => entry.span?.correlation_id === drainId);
   const stopped = entries.findIndex(entry => entry.fields?.message === 'API stopped');
   assert.ok(signal >= 0 && signal < drainedLog && drainedLog < stopped);
-  for (const excluded of [password, markerPath, markerId, record.owner, 'sqlx_core']) {
+  for (const excluded of [password, markerPath, markerId, record.owner, intent.name, intent.owner, 'sqlx_core']) {
     assert.ok(!apiLogs.includes(excluded), 'application log contained an excluded value');
   }
   console.log('In-flight request drain, worker shutdown, and log redaction passed.');

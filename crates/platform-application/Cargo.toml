@@ -11,3 +11,4 @@ workspace = true
 [dependencies]
 platform-domain.workspace = true
 thiserror.workspace = true
+uuid.workspace = true

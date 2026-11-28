@@ -1,82 +1,107 @@
 # Architecture
 
-Phase 1 is a modular Rust application with an HTTP process, a local PostgreSQL database, and an optional worker process that exercises configuration, logging, and shutdown. Workload registrations are ordinary rows. Each record contains a name and an owning team slug.
+The five-crate Rust workspace runs an HTTP API, an optional lifecycle-only worker, and PostgreSQL. Workload streams are keyed by validated name. Commands reconstruct the aggregate from ordered events and commit each new event with its command receipt and the workload projection. Catalog and manifest queries read the projection. The bounded history query reads event envelopes directly.
 
 ## Crate dependencies
 
-Arrows point toward Cargo dependencies. The API binary is the composition root. It supplies the PostgreSQL adapter to the application use cases, whose port is expressed in domain types. The dependency boundary script checks direct workspace edges and external dependencies of the two inner crates in CI.
-
 ```mermaid
 flowchart LR
-    API["platform-api<br/>Axum routes and composition"]
-    Worker["platform-worker<br/>Process lifecycle"]
-    Infra["platform-infrastructure<br/>SQLx and runtime adapters"]
-    App["platform-application<br/>Use cases and repository port"]
-    Domain["platform-domain<br/>Workload and slug invariants"]
-    API --> Infra
-    API --> App
-    API --> Domain
-    Worker --> Infra
+    API["platform-api<br/>Axum routes, YAML and CLI"] --> Infra["platform-infrastructure<br/>SQLx and runtime adapters"]
+    API --> App["platform-application<br/>Command and query handlers and ports"]
+    API --> Domain["platform-domain<br/>Validated values, aggregate and events"]
+    Worker["platform-worker<br/>Process lifecycle"] --> Infra
     Infra --> App
     Infra --> Domain
     App --> Domain
 ```
 
-## Workload registration
+The application models command and correlation identifiers using `uuid`. The domain and application compile independently of Axum, Tokio, SQLx and Azure SDKs. The [boundary check](../scripts/check-boundaries.ps1) enforces direct workspace dependencies and an external dependency allowlist for the inner crates.
+
+## Commands and persistence
 
 ```mermaid
 sequenceDiagram
     actor Client
-    participant API as Axum API
-    participant Catalog as WorkloadCatalog
-    participant Store as PostgreSQL adapter
+    participant API as HTTP transport
+    participant Handler as WorkloadCommands
+    participant Aggregate as Workload aggregate
+    participant DB as PostgreSQL transaction
+    Client->>API: YAML with command ID and expected version for PUT
+    API->>API: Validate headers and bounded manifest
+    API->>Handler: Execute typed command
+    Handler->>DB: Acquire event table lock and claim command ID
+    alt Receipt contains equivalent intent
+        DB-->>Handler: Return original event
+        Handler-->>API: Original version and intent
+    else Claim is new
+        Handler->>DB: Lock stream and load events in version order
+        Handler->>Aggregate: Reconstruct, decide and apply next event
+        alt Valid transition at expected version
+            Handler->>DB: Append event, update projection and commit receipt
+            DB-->>Handler: Committed event and version
+            Handler-->>API: Updated intent
+        else Invalid transition or stale version
+            Handler-->>API: Typed error and transaction rollback
+        end
+    else Command ID is bound to different intent
+        Handler-->>API: Conflict and transaction rollback
+    end
+    API-->>Client: JSON response and correlation ID
+```
+
+The event table lock coordinates rebuilds with normal commands. A unique receipt serializes uses of the same command ID. A transaction-scoped advisory lock serializes decisions for the same workload, including first writes. Commands check the client's expected version against reconstructed history. Table constraints provide a second uniqueness barrier. Legacy JSON registration uses the same path and retains its duplicate-name conflict. [Concurrency and idempotency](adr/0006-concurrency-and-command-idempotency.md)
+
+## Queries
+
+```mermaid
+sequenceDiagram
+    actor Client
+    participant API as HTTP transport
+    participant Queries as WorkloadQueries
     participant DB as PostgreSQL
-    Client->>API: POST /v1/workloads
-    API->>API: Establish correlation ID and parse JSON
-    API->>Catalog: register(name, owner)
-    Catalog->>Catalog: Validate slugs
-    Catalog->>Store: Insert validated workload
-    Store->>DB: Parameterized INSERT ON CONFLICT DO NOTHING
-    alt Name inserted
-        DB-->>Store: One row affected
-        Store-->>Catalog: Success
-        Catalog-->>API: Workload
-        API-->>Client: 201 and Location
-    else Name already present
-        DB-->>Store: Zero rows affected
-        Store-->>Catalog: Conflict
-        Catalog-->>API: CatalogError::Conflict
-        API-->>Client: 409 with correlation ID
+    Client->>API: GET workload, manifest or bounded history
+    API->>Queries: Validated name and optional version cursor
+    Queries->>DB: Read committed projection by name
+    DB-->>Queries: Catalog and optional manifest state
+    opt Event history requested for a known workload
+        Queries->>DB: Read ordered events after the cursor with a limit
+        DB-->>Queries: Event page plus lookahead
+    end
+    Queries-->>API: Read model or typed error
+    API-->>Client: JSON response and correlation ID
+```
+
+The write and read models share PostgreSQL and commit together. A new GET after a successful command observes that commit or a newer one. The history endpoint uses live cursor pagination. Event versions strictly increase within a workload and each page observes committed data at query time.
+
+## Projection reconstruction
+
+```mermaid
+sequenceDiagram
+    actor Operator
+    participant CLI as platform-api rebuild-projection
+    participant Aggregate as Workload aggregate
+    participant DB as PostgreSQL
+    Operator->>CLI: Rebuild the initialized local database
+    CLI->>DB: Begin and lock events against writes and rebuilds
+    CLI->>DB: Delete projection rows inside transaction
+    loop Batches in stream and version order
+        CLI->>DB: Read next batch of envelopes
+        CLI->>Aggregate: Validate and apply each event
+        CLI->>DB: Write final state for each completed stream
+    end
+    alt Every event was applied
+        CLI->>DB: Commit replacement
+        CLI-->>Operator: Rebuilt workload count
+    else Read, decode or transition failed
+        CLI->>DB: Roll back transaction
+        CLI-->>Operator: Nonzero exit with safe diagnostics
     end
 ```
 
-The primary key decides concurrent registrations for the same name. The API reports conflicts consistently and leaves the existing owner intact. A retry of a successful request therefore returns `409`. A client that lost the first response can retrieve the stored record and compare it with its intended payload. This schema preserves current state only.
+PostgreSQL readers keep a committed view throughout the rebuild. Writers wait on the event table and resume after the rebuild commits or rolls back. Rebuilds apply the same domain rules as commands and do not modify event history. [Replay trade-offs](adr/0008-synchronous-projections-and-replay.md)
 
-## Process lifecycle
+## Process lifecycle and scope
 
-At startup the API validates settings, connects its bounded pool, and runs the versioned SQLx migrations before opening the HTTP socket. Liveness responds directly. Readiness runs `SELECT 1` inside a total timeout that includes waiting for a connection. This reports database availability. It assumes the startup migration completed successfully and does not inspect the schema on each probe.
+The API validates configuration, connects its bounded pool, and applies embedded migrations before binding HTTP. Liveness responds directly. Readiness issues `SELECT 1` with a deadline that includes pool acquisition. During normal serving, shutdown drains HTTP requests and closes the pool within the configured deadline. Shutdown also interrupts startup, including a wait on migration locks. The worker runs its lifecycle without connecting to PostgreSQL.
 
-SIGINT or SIGTERM on Unix and Ctrl+C or Ctrl+Break on Windows cancel startup if it is in progress. During normal serving these signals stop the HTTP process from accepting connections and give in-flight requests and pool close a shared deadline. A deadline expiry produces a failure exit status. The worker has no database connection or jobs in Phase 1.
-
-## Target design for later phases
-
-The roadmap moves from versioned intent to durable local execution, then to approved cloud operations. Approval binds the target, reviewed plan, and immutable input digest before an apply can run. Any real Azure interaction needs explicit approval.
-
-```mermaid
-flowchart LR
-    Manifest["Versioned YAML manifest"] --> Commands["Validate and record intent"]
-    Portal["React portal"] --> Commands
-    Commands --> Events[("PostgreSQL events and outbox")]
-    Events --> Projection["Read model and audit view"]
-    Events --> Worker["Durable local worker"]
-    Worker --> Compile["Offline Bicep compilation"]
-    Compile --> PlanApproval{"Explicit approval for live what-if"}
-    PlanApproval --> Plan["Federated ARM what-if"]
-    Plan --> ApplyApproval{"Explicit approval for apply"}
-    ApplyApproval --> Cloud["Federated Azure execution"]
-    Cloud --> Evidence["Deployment, policy and cost evidence"]
-    Worker --> Telemetry["OpenTelemetry"]
-    Cloud --> Telemetry
-```
-
-See the [decision records](adr/) and [roadmap](../ROADMAP.md) for the trade-offs and exit criteria.
+Phase 3 plans a transactional outbox, durable worker claims, bounded retries, idempotent effects and reconciliation. Live Azure activity is a later, explicitly approved operation. [Roadmap](../ROADMAP.md)

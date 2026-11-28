@@ -1,15 +1,16 @@
 use axum::{
     Router,
     body::{Body, to_bytes},
-    http::{HeaderMap, Request, StatusCode},
+    http::{HeaderMap, Method, Request, StatusCode},
 };
 use serde_json::Value;
 use tower::ServiceExt;
+use uuid::Uuid;
 
 pub async fn send(router: &Router, request: Request<Body>) -> (StatusCode, HeaderMap, Value) {
     let response = router.clone().oneshot(request).await.unwrap();
     let (parts, body) = response.into_parts();
-    let bytes = to_bytes(body, 8192).await.unwrap();
+    let bytes = to_bytes(body, 64 * 1024).await.unwrap();
     (
         parts.status,
         parts.headers,
@@ -24,6 +25,16 @@ pub fn get(path: &str) -> Request<Body> {
 pub fn post(payload: impl Into<Body>) -> Request<Body> {
     Request::post("/v1/workloads")
         .header("content-type", "application/json")
+        .body(payload.into())
+        .unwrap()
+}
+
+pub fn yaml(method: Method, path: &str, command: Uuid, payload: impl Into<Body>) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", "application/yaml")
+        .header("x-command-id", command.to_string())
         .body(payload.into())
         .unwrap()
 }
