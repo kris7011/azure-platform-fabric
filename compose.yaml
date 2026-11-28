@@ -1,0 +1,51 @@
+services:
+  db:
+    build:
+      context: .
+      target: database
+    environment:
+      POSTGRES_USER: fabric
+      POSTGRES_DB: fabric
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env or the environment}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "fabric", "-d", "fabric"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      target: api
+    environment:
+      API_LISTEN_ADDR: "0.0.0.0:8080"
+      DATABASE_URL: "postgresql://fabric:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env or the environment}@db:5432/fabric?sslmode=disable"
+      RUST_LOG: ${RUST_LOG:-info}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "busybox", "wget", "-q", "-Y", "off", "-O", "/dev/null", "http://127.0.0.1:8080/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+  worker:
+    profiles: [worker]
+    build:
+      context: .
+      target: worker
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  postgres-data:

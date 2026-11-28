@@ -1,0 +1,82 @@
+use std::{error::Error, future::IntoFuture, process::ExitCode};
+
+use platform_infrastructure::{
+    config::{ApiConfig, log_filter},
+    postgres::Postgres,
+    runtime::{ShutdownSignal, init_logging},
+};
+use tokio::{net::TcpListener, sync::oneshot, time::timeout};
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let filter = match log_filter() {
+        Ok(filter) => filter,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    init_logging(filter);
+
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(%error, "API exited");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), Box<dyn Error>> {
+    let config = ApiConfig::from_env()?;
+    let mut shutdown = ShutdownSignal::register()?;
+    let startup = async {
+        let database = Postgres::connect(&config)
+            .await
+            .map_err(|_| "PostgreSQL connection failed")?;
+        database
+            .migrate()
+            .await
+            .map_err(|_| "PostgreSQL migrations failed")?;
+        let listener = TcpListener::bind(config.listen_addr).await?;
+        Ok::<_, Box<dyn Error>>((database, listener))
+    };
+
+    let (database, listener) = tokio::select! {
+        result = startup => result?,
+        () = shutdown.received() => {
+            tracing::info!("API stopped during startup");
+            return Ok(());
+        }
+    };
+
+    tracing::info!(address = %listener.local_addr()?, "API listening");
+    let (drain, drained) = oneshot::channel();
+    let server = axum::serve(
+        listener,
+        platform_api::app(database.clone(), config.readiness_timeout),
+    )
+    .with_graceful_shutdown(async {
+        let _ = drained.await;
+    })
+    .into_future();
+    tokio::pin!(server);
+
+    tokio::select! {
+        result = &mut server => result?,
+        () = shutdown.received() => {
+            tracing::info!("shutdown requested");
+            let _ = drain.send(());
+            timeout(config.shutdown_timeout, async {
+                (&mut server).await?;
+                database.close().await;
+                Ok::<(), std::io::Error>(())
+            })
+            .await
+            .map_err(|_| "API shutdown deadline exceeded")??;
+        }
+    }
+
+    tracing::info!("API stopped");
+    Ok(())
+}

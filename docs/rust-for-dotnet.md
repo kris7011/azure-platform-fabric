@@ -1,0 +1,12 @@
+# Rust for C# and .NET developers
+
+| Concept | How it appears in this project | C# comparison |
+| --- | --- | --- |
+| Workspace and crates | Cargo builds five packages with explicit dependency edges from the same lockfile. | A solution containing several projects with project references. Each crate also controls visibility with `pub`. |
+| Ownership | `Slug::parse(String)` consumes a `String`. A valid slug retains the original allocation. The catalog returns the workload by value after the insert completes. | C# class references can alias managed objects. Rust's move transfers responsibility for dropping the value and prevents use through the old binding. |
+| Borrowing | `Slug::as_str()` returns `&str`. The repository receives `&Workload` during insert and uses borrowed strings when binding SQL parameters. | Think of a read-only view with the compiler checking that the view cannot outlive its owner. Rust also checks exclusive mutable access. |
+| Result and Option | `Result<T, CatalogError>` describes success or failure and `Option<Workload>` represents an absent row. `?` returns an error to the caller. The HTTP layer assigns status codes. | Similar to explicit result and option types in .NET. Expected failures are values and the route maps them into responses, much like ASP.NET Core exception or result mapping. |
+| Traits | `WorkloadRepository` defines operations using domain types. `WorkloadCatalog<Postgres>` receives its concrete implementation at startup. | Similar to a C# interface supplied through constructor injection. Here a generic type lets Rust resolve the implementation at compile time. |
+| Async and shared state | Tokio polls futures from Axum and SQLx. The port requires `Send` futures so Tokio can schedule work across threads. `Arc<AppState>` shares immutable state, and pool clones share connections. | Axum handlers resemble ASP.NET Core minimal API handlers. Rust futures run when polled, and ownership rules still apply across `.await`. `Arc` gives thread-safe shared ownership through reference counting. |
+
+Follow a POST from [the Axum handler](../crates/platform-api/src/lib.rs) to the [application service](../crates/platform-application/src/lib.rs) and [SQLx adapter](../crates/platform-infrastructure/src/postgres.rs). The handler moves the deserialized strings into the service, the service validates and lends the workload to the adapter, and the returned value is converted into the response DTO. This keeps serialization and HTTP details out of the domain.

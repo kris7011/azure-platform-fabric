@@ -1,0 +1,7 @@
+.git
+.github
+.local-tools
+.env
+.env.*
+target
+docs

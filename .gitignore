@@ -1,0 +1,4 @@
+/target/
+/.local-tools/
+/.env
+/.env.*
