@@ -35,6 +35,16 @@ pub enum ErrorKind {
     RouteNotFound,
     MethodNotAllowed,
     NotReady,
+    Unauthorized,
+    Forbidden,
+    InvalidAzureRequest,
+    AzureEvidenceNotFound,
+    AzureSourceNotReady,
+    AzureBindingMismatch,
+    AzureWrongOperation,
+    AzureApprovalExpired,
+    AzureApprovalReplayed,
+    AzurePlanningDisabled,
     Internal,
 }
 
@@ -43,6 +53,7 @@ impl From<CatalogError> for ErrorKind {
         match error {
             CatalogError::InvalidName => Self::InvalidName,
             CatalogError::InvalidOwner => Self::InvalidOwner,
+            CatalogError::Forbidden => Self::Forbidden,
             CatalogError::Conflict => Self::Conflict,
             CatalogError::NotFound => Self::WorkloadNotFound,
             CatalogError::ManifestNotFound => Self::ManifestNotFound,
@@ -217,6 +228,56 @@ impl IntoResponse for ApiError {
                 "not_ready",
                 "The database is unavailable.",
             ),
+            Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                "authentication_required",
+                "Provide a valid API bearer token.",
+            ),
+            Forbidden => (
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "This identity is not permitted to perform this operation.",
+            ),
+            InvalidAzureRequest => (
+                StatusCode::BAD_REQUEST,
+                "invalid_azure_request",
+                "Check the Azure planning request schema and identifiers.",
+            ),
+            AzureEvidenceNotFound => (
+                StatusCode::NOT_FOUND,
+                "azure_evidence_not_found",
+                "The workload, plan or approval was not found.",
+            ),
+            AzureSourceNotReady => (
+                StatusCode::CONFLICT,
+                "azure_source_not_ready",
+                "This revision has no completed local execution receipt.",
+            ),
+            AzureBindingMismatch => (
+                StatusCode::CONFLICT,
+                "azure_binding_mismatch",
+                "The plan, target or artifact binding has changed.",
+            ),
+            AzureWrongOperation => (
+                StatusCode::CONFLICT,
+                "azure_wrong_operation",
+                "The approval authorizes a different operation.",
+            ),
+            AzureApprovalExpired => (
+                StatusCode::CONFLICT,
+                "azure_approval_expired",
+                "The approval has expired.",
+            ),
+            AzureApprovalReplayed => (
+                StatusCode::CONFLICT,
+                "azure_approval_consumed",
+                "The approval has already been consumed.",
+            ),
+            AzurePlanningDisabled => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "azure_planning_disabled",
+                "Offline Azure planning is not configured.",
+            ),
             Internal => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",
@@ -228,7 +289,7 @@ impl IntoResponse for ApiError {
             tracing::error!(error_code = code, "request failed");
         }
 
-        (
+        let mut response = (
             status,
             [(header::CACHE_CONTROL, "no-store")],
             Json(ErrorEnvelope {
@@ -239,6 +300,13 @@ impl IntoResponse for ApiError {
                 },
             }),
         )
-            .into_response()
+            .into_response();
+        if status == StatusCode::UNAUTHORIZED {
+            response.headers_mut().insert(
+                header::WWW_AUTHENTICATE,
+                header::HeaderValue::from_static("Bearer"),
+            );
+        }
+        response
     }
 }

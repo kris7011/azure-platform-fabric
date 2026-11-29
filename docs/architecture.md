@@ -173,3 +173,9 @@ stateDiagram-v2
 ```
 
 The worker and local administrative CLI recover missing execution bookkeeping without rewriting history. Future external effects require a separate idempotency and reconciliation contract. [Execution and recovery details](durable-execution.md) · [Roadmap](../ROADMAP.md)
+
+## Offline Azure planning
+
+The API's authentication middleware inserts a verified actor into the request. The application owns team permissions, planning and approval decisions. The domain validates address ranges and naming rules. SQLx persists plans and approvals through a transaction port using the same stream lock as workload commands. The store reads immutable events and durable worker receipts. It leaves the projection and worker unchanged.
+
+The operator configures the compiled workload template and environment targets at API startup. The API derives exact parameter bytes, stores their digest, and exposes revision-bound evidence through authenticated HTTP routes. Bicep runs through the separate validation script. Provider deployment remains a future adapter and authorization boundary. [Plan and approval flow](azure-planning.md) · [Authentication flow](azure-identity.md) · [Landing zone and networking diagrams](azure-landing-zones.md)

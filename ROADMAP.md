@@ -1,13 +1,13 @@
 # Roadmap
 
-Phases 1–3 implement the local foundation, declarative intent and durable execution. Phases 4–7 describe intended deliverables and acceptance criteria. The local development path remains subscription-free across phases. Cloud work is opt-in and requires explicit approval for the target tenant, subscription and operation.
+Phases 1–4 implement the local foundation, declarative intent, durable execution and offline Azure planning. Phases 5–7 describe intended deliverables and acceptance criteria. The local development path remains subscription-free across phases. Cloud work requires explicit approval for the target tenant, subscription and operation.
 
 | Phase | Status | Planned outcome |
 | --- | --- | --- |
 | 1. Platform foundation | Implemented | Rust workspace, workload catalog, PostgreSQL, operational HTTP contract, Docker and build pipelines |
 | 2. Declarative intent | Implemented and hosted CI verified | Versioned YAML manifests, CQRS, event sourcing and replayable query models |
-| 3. Durable execution | Implemented and locally verified | Transactional outbox, leased jobs, idempotent local desired state, retries, reconciliation and failure drills |
-| 4. Azure landing zones | Planned | Bicep modules, Azure networking, identity and an explicitly approved deployment path |
+| 3. Durable execution | Implemented and hosted CI verified | Transactional outbox, leased jobs, idempotent local desired state, retries, reconciliation and failure drills |
+| 4. Azure landing zones | Offline implementation verified locally | Bicep landing zones and private networking, Entra-format token validation, scoped roles and durable planning and approval |
 | 5. Governance and cost | Planned | Azure Policy, ISO/IEC 27001 mappings, audit evidence and FinOps |
 | 6. Observability and operations | Planned | OpenTelemetry, Prometheus, Grafana, SLOs and incident response |
 | 7. Developer experience | Planned | React and TypeScript portal, documented AI-assisted workflows and scoped MCP tools |
@@ -26,13 +26,13 @@ The local exit criteria covered manifest submission to query, deterministic proj
 
 New manifest commands atomically record events, receipts, projections, and execution outbox messages. The worker materializes and claims durable jobs, fences expired leases, applies monotonic local desired state, and persists retries and terminal failures. Local administration reconciles supported discrepancies and explicitly requeues dead letters without discarding their attempt history. [Durable execution](docs/durable-execution.md)
 
-Local validation passed 35 automated tests and the containerized drills for worker interruption, graceful drain, database outage recovery, duplicate delivery with one logical effect, and dead-letter requeue. Phase 3 hosted CI is pending. [Failure demo](scripts/phase3-demo.mjs) · [Worker recovery](docs/runbooks/worker-recovery.md)
+Local validation passed 35 automated tests and the containerized drills for worker interruption, graceful drain, database outage recovery, duplicate delivery with one logical effect, and dead-letter requeue. Phase 3 merged in [PR #2](https://github.com/kris7011/azure-platform-fabric/pull/2). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46246334977) and [hosted main CI for `83019d2`](https://github.com/kris7011/azure-platform-fabric/actions/runs/46246919199) passed. [Failure demo](scripts/phase3-demo.mjs) · [Worker recovery](docs/runbooks/worker-recovery.md)
 
 ## Phase 4 — Azure landing zones
 
-Design management group and subscription boundaries, a hub-and-spoke Azure networking example, subnet and NSG rules, private DNS and private endpoints. Build Bicep modules and validate them offline by default. Use Microsoft Entra ID for platform authentication, Azure RBAC for least privilege, PIM for privileged human access, and workload identity federation for automation. Keep live plan and apply as separate explicitly approved operations. Bind approvals to the target, artifact and reviewed plan. [Azure landing zone design areas](https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas) · [Azure DevOps security guidance](https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/considerations/security-considerations-overview)
+Implemented a tenant hierarchy and subscription placement graph, hub and spokes, private Blob networking, and scoped Azure RBAC templates. The Rust API validates Entra-format access tokens with trusted keys and server-owned team entitlements. It generates a durable offline plan from a completed local receipt, with separate what-if and apply approvals bound to the exact workload revision, target and artifacts. [Azure landing zones](docs/azure-landing-zones.md) · [Planning contract](docs/azure-planning.md)
 
-Exit criteria include an offline module and parameter build, a documented permission matrix, demonstrable approval checks, and a reviewed deployment and teardown runbook for a designated sandbox. Archive live evidence only after an approved execution. ARM what-if requires Azure access and approval. [Bicep what-if permissions and behavior](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/deploy-what-if)
+The [fixture demo](scripts/phase4-demo.mjs) exercises compilation, signed identities, approvals and disabled cloud execution. PIM, federation, provider permissions and sandbox deployment and teardown are designed for future verification. [Azure identity matrix](docs/azure-identity.md) · [Sandbox runbook](docs/runbooks/azure-sandbox.md)
 
 ## Phase 5 — Governance and cost
 

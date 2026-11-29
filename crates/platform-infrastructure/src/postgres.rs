@@ -7,6 +7,7 @@ pub static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
 mod events;
 mod execution;
 mod execution_queries;
+mod planning;
 pub use events::PostgresCommand;
 
 #[derive(Clone)]

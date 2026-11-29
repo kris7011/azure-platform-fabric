@@ -1,5 +1,9 @@
 #[path = "postgres/execution.rs"]
 mod execution;
+#[path = "support/identity.rs"]
+mod identity;
+#[path = "postgres/planning.rs"]
+mod planning;
 mod support;
 
 use std::time::Duration;

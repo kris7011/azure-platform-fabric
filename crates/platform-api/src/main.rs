@@ -57,6 +57,8 @@ async fn rebuild_projection() -> Result<(), Box<dyn Error>> {
 
 async fn run() -> Result<(), Box<dyn Error>> {
     let config = ApiConfig::from_env()?;
+    let auth = platform_api::AuthMode::from_env()?;
+    let planner = platform_api::planner_from_env()?;
     let mut shutdown = ShutdownSignal::register()?;
     let startup = async {
         let database = Postgres::connect(&config.database)
@@ -82,7 +84,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let (drain, drained) = oneshot::channel();
     let server = axum::serve(
         listener,
-        platform_api::app(database.clone(), config.readiness_timeout),
+        platform_api::configured_app(database.clone(), config.readiness_timeout, auth, planner),
     )
     .with_graceful_shutdown(async {
         let _ = drained.await;

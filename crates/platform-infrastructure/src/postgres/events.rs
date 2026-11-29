@@ -111,6 +111,18 @@ async fn project(
 
 pub struct PostgresCommand(Transaction<'static, Pg>);
 
+pub(super) async fn lock_stream(
+    connection: &mut PgConnection,
+    name: &Slug,
+) -> Result<(), sqlx::Error> {
+    // A per-stream lock covers existing streams and first writes. Collisions only add contention.
+    sqlx::query("SELECT pg_advisory_xact_lock(742081301, hashtext($1))")
+        .bind(name.as_str())
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
 impl EventStore for Postgres {
     type Transaction = PostgresCommand;
 
@@ -167,10 +179,7 @@ impl CommandTransaction for PostgresCommand {
     }
 
     async fn load_stream(&mut self, name: &Slug) -> Result<Vec<EventRecord>, CatalogError> {
-        // A per-stream lock covers both existing streams and first writes. Hash collisions only add contention.
-        sqlx::query("SELECT pg_advisory_xact_lock(742081301, hashtext($1))")
-            .bind(name.as_str())
-            .execute(&mut *self.0)
+        lock_stream(&mut self.0, name)
             .await
             .map_err(CatalogError::storage)?;
         sqlx::query_as::<_, EventRow>(

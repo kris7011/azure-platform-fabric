@@ -1,0 +1,7 @@
+{
+  "name": "fabric-sandbox-azdo",
+  "issuer": "https://login.microsoftonline.com/10000000-0000-4000-8000-000000000000/v2.0",
+  "subject": "<entra-prefix>/sc/20000000-0000-4000-8000-000000000004/20000000-0000-4000-8000-000000000005",
+  "audiences": ["api://AzureADTokenExchange"],
+  "description": "Review-only example. Use the exact subject and issuer shown by the service connection."
+}

@@ -27,3 +27,17 @@ The application handler claims the receipt first so an accepted retry can return
 | `RetryPolicy` is deterministic arithmetic. SQL persists the attempt budget and due time. The job ID is a unique receipt key and the desired-state update checks stream version. | A retry delay strategy paired with a durable scheduler and database idempotency constraints. An in-memory retry library alone would lose this scheduling state across process restarts. |
 
 Follow the worker's poll, heartbeat and shutdown paths, then read how the adapter verifies ownership after acquiring the job lock. The bounded lease provides the recovery boundary when task cancellation or process termination prevents acknowledgement. [Worker source](../crates/platform-worker/src/main.rs) · [Application execution contract](../crates/platform-application/src/execution.rs) · [Database adapter](../crates/platform-infrastructure/src/postgres/execution.rs)
+
+## Authentication and offline infrastructure planning
+
+| Rust in Phase 4 | Corresponding .NET design |
+| --- | --- |
+| Axum middleware verifies a bearer token, then inserts `Actor` into request extensions. Handlers extract it with `Extension<Actor>`. | An ASP.NET Core authentication handler creates a `ClaimsPrincipal` available to endpoints and authorization handlers. |
+| `Validation` configures the signing algorithm, issuer, audience and lifetime. The verifier checks tenant, authorized client, scope or app roles and principal ID. | Configure `AddJwtBearer` with trusted keys and `TokenValidationParameters`, then validate API-specific claims before trusting the identity. |
+| `Principal::allows` checks explicit permissions and resource owner membership. The workload command also checks the owner while holding the stream lock. | Use resource-based authorization with `IAuthorizationService` and recheck mutable write predicates inside the database transaction. A caller's selected owner field supplies input only. |
+| `Targets` uses typed UUIDs and a closed region enum. `Cidr` parses a canonical private IPv4 range. Serde rejects unknown configuration fields. | Bind typed options with strict `System.Text.Json` handling and validate them on startup. |
+| `Planner` serializes a versioned structure and stable parameter keys. SHA-256 hashes the exact UTF-8 bytes. `PlanError` maps typed failures into fixed HTTP envelopes. | Serialize a defined DTO deterministically, hash with `SHA256.HashData`, and map an explicit result type to API status. Ordinary pretty-printing changes the bytes. |
+| `PlanningStore` and `PlanningTransaction` describe application-side storage operations. Consuming `commit(self)` ends the SQLx unit of work. | Store and unit-of-work interfaces back a short transaction. Check expiry and mark consumption together, then let the transaction scope close. |
+| Bicep tooling runs outside the API. An Azure provider adapter would own Azure credential exchange, calls and reconciliation. | Use an explicit control-plane client behind an application interface. SQL transaction atomicity covers local evidence only. |
+
+Start with [the Axum middleware](../crates/platform-api/src/auth.rs), then follow [artifact construction](../crates/platform-application/src/planning/artifact.rs) and the [approval transaction](../crates/platform-infrastructure/src/postgres/planning.rs). The [fixture tests](../crates/platform-api/tests/phase4_auth.rs) and [PostgreSQL concurrency tests](../crates/platform-api/tests/postgres/planning.rs) exercise each layer.

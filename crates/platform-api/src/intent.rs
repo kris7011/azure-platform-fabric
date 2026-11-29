@@ -7,12 +7,15 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use platform_application::{CommandIdentity, CommandOutcome, EventPageRequest, EventRecord};
+use platform_application::{
+    CommandIdentity, CommandOutcome, EventPageRequest, EventRecord,
+    access::{Actor, Permission},
+};
 use platform_domain::{EventKind, Manifest, Workload};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AppState, WorkloadResponse,
+    AppState, WorkloadResponse, auth,
     correlation::{CorrelationId, hyphenated_uuid, single_header},
     error::{ApiError, ErrorKind},
     manifest,
@@ -138,14 +141,15 @@ fn command_response(
 pub(super) async fn submit(
     State(state): State<Arc<AppState>>,
     Extension(id): Extension<CorrelationId>,
+    Extension(actor): Extension<Actor>,
     request: Request,
 ) -> Result<Response, ApiError> {
+    auth::require(&actor, Permission::Contributor, None, id)?;
     if request.headers().contains_key(EXPECTED_VERSION) {
         return Err(id.error(ErrorKind::InvalidExpectedVersion));
     }
     let (manifest, identity) = parse_command(request, id).await?;
-    let outcome = state
-        .commands
+    let outcome = auth::workload_writer(&state, &actor, &manifest.workload.owner, id)?
         .submit(manifest, identity)
         .await
         .map_err(|error| id.error(error.into()))?;
@@ -155,15 +159,16 @@ pub(super) async fn submit(
 pub(super) async fn update(
     State(state): State<Arc<AppState>>,
     Extension(id): Extension<CorrelationId>,
+    Extension(actor): Extension<Actor>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Result<Response, ApiError> {
+    auth::require(&actor, Permission::Contributor, None, id)?;
     let Path(name) = path.map_err(|_| id.error(ErrorKind::InvalidName))?;
     let version = expected_version(request.headers())
         .ok_or_else(|| id.error(ErrorKind::InvalidExpectedVersion))?;
     let (manifest, identity) = parse_command(request, id).await?;
-    let outcome = state
-        .commands
+    let outcome = auth::workload_writer(&state, &actor, &manifest.workload.owner, id)?
         .update(name, manifest, version, identity)
         .await
         .map_err(|error| id.error(error.into()))?;
@@ -173,9 +178,11 @@ pub(super) async fn update(
 pub(super) async fn get_manifest(
     State(state): State<Arc<AppState>>,
     Extension(id): Extension<CorrelationId>,
+    Extension(actor): Extension<Actor>,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
     let Path(name) = path.map_err(|_| id.error(ErrorKind::InvalidName))?;
+    auth::require_reader(&state, &actor, &auth::workload_name(name.clone(), id)?, id).await?;
     let (manifest, version) = state
         .queries
         .manifest(name)
@@ -239,6 +246,7 @@ impl From<EventRecord> for HistoryEvent {
 pub(super) async fn history(
     State(state): State<Arc<AppState>>,
     Extension(id): Extension<CorrelationId>,
+    Extension(actor): Extension<Actor>,
     path: Result<Path<String>, PathRejection>,
     params: Result<Query<HistoryParams>, QueryRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -249,6 +257,7 @@ pub(super) async fn history(
         params.limit.unwrap_or(20),
     )
     .map_err(|error| id.error(error.into()))?;
+    auth::require_reader(&state, &actor, &auth::workload_name(name.clone(), id)?, id).await?;
     let history = state
         .queries
         .history(name, page)

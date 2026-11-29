@@ -10,6 +10,9 @@ workspace = true
 
 [dependencies]
 axum.workspace = true
+aws-lc-rs = { version = "1.19", features = ["prebuilt-nasm"] }
+base64 = "0.23"
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
 platform-application.workspace = true
 platform-domain.workspace = true
 platform-infrastructure.workspace = true

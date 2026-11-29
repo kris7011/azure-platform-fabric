@@ -82,13 +82,28 @@ pub trait CommandTransaction: Send + Sized {
     ) -> impl Future<Output = Result<EventRecord, CatalogError>> + Send;
 }
 
+#[derive(Clone)]
 pub struct WorkloadCommands<S> {
     store: S,
+    permitted_owner: Option<Slug>,
 }
 
 impl<S: EventStore> WorkloadCommands<S> {
     pub fn new(store: S) -> Self {
-        Self { store }
+        Self {
+            store,
+            permitted_owner: None,
+        }
+    }
+
+    pub fn for_owner(&self, owner: Slug) -> Self
+    where
+        S: Clone,
+    {
+        Self {
+            store: self.store.clone(),
+            permitted_owner: Some(owner),
+        }
     }
 
     pub async fn register(
@@ -148,8 +163,27 @@ impl<S: EventStore> WorkloadCommands<S> {
     }
 
     async fn execute(&self, command: Command) -> Result<CommandOutcome, CatalogError> {
+        let permitted_owner = self.permitted_owner.as_ref();
+        let requested_owner = match &command.intent {
+            Intent::Register(workload) => &workload.owner,
+            Intent::Submit(manifest) | Intent::Update { manifest, .. } => &manifest.workload.owner,
+        };
+        if permitted_owner.is_some_and(|owner| owner != requested_owner) {
+            return Err(CatalogError::Forbidden);
+        }
         let mut transaction = self.store.begin().await?;
-        let event_id = match transaction.claim(&command).await? {
+        let claim = transaction.claim(&command).await?;
+        let records = if permitted_owner.is_some() || matches!(claim, Claim::New(_)) {
+            transaction.load_stream(command.stream_id()).await?
+        } else {
+            Vec::new()
+        };
+        if let (Some(owner), Some(last)) = (permitted_owner, records.last())
+            && owner != last.event.owner()
+        {
+            return Err(CatalogError::Forbidden);
+        }
+        let event_id = match claim {
             Claim::Replay(record) => {
                 return Ok(CommandOutcome {
                     record,
@@ -158,7 +192,6 @@ impl<S: EventStore> WorkloadCommands<S> {
             }
             Claim::New(id) => id,
         };
-        let records = transaction.load_stream(command.stream_id()).await?;
         let prior = Aggregate::reconstruct(
             records
                 .iter()

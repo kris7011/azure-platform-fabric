@@ -14,8 +14,9 @@ Azure Platform Fabric is an Internal Developer Platform portfolio project. The l
 | --- | --- |
 | Phase 1 foundation | Implemented and locally verified. The [first hosted GitHub Actions run](https://github.com/kris7011/azure-platform-fabric/actions/runs/46147122032) passed for `bee1d4e`. |
 | Phase 2 declarative intent | Merged in [PR #1](https://github.com/kris7011/azure-platform-fabric/pull/1). The [hosted main CI run](https://github.com/kris7011/azure-platform-fabric/actions/runs/46152674134) passed for `4ab053c`. |
-| Phase 3 durable execution | Implemented and locally verified on the feature branch. Hosted CI is pending. |
-| Phases 4–7 | Planned in the [roadmap](ROADMAP.md). |
+| Phase 3 durable execution | Merged in [PR #2](https://github.com/kris7011/azure-platform-fabric/pull/2). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46246334977) and [hosted main CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46246919199) passed. The latter verified `83019d2`. |
+| Phase 4 Azure landing zones | Locally verified Bicep landing zones, offline Azure plans and operation-bound approvals, with Entra-format token validation exercised with local identities. Live Azure execution is disabled. |
+| Phases 5–7 | Planned in the [roadmap](ROADMAP.md). |
 
 ### Architecture and stack
 
@@ -101,6 +102,12 @@ node scripts/phase3-demo.mjs
 
 On your own stack, submit one of the Phase 2 manifests and read `/v1/workloads/{name}/execution`. `succeeded` means this worker committed a local desired-state result. [Execution semantics and configuration](docs/durable-execution.md) · [Worker recovery](docs/runbooks/worker-recovery.md) · [Dead-letter recovery](docs/runbooks/dead-letter-recovery.md)
 
+## Try offline Azure planning
+
+Run `node scripts/phase4-demo.mjs` with Docker and Node.js 22 or newer. The demo builds the pinned Bicep graph, submits a workload to the authenticated API, waits for the local receipt and verifies plan and approval behavior using ephemeral local signing keys. Run `node scripts/validate-bicep.mjs` to compile and lint the templates and parameter files on their own.
+
+[Landing zone architecture and Bicep inventory](docs/azure-landing-zones.md) · [Identity and permissions](docs/azure-identity.md) · [Planning and approval API](docs/azure-planning.md) · [Future sandbox runbook](docs/runbooks/azure-sandbox.md)
+
 ## HTTP API
 
 | Method and path | Success | Behavior |
@@ -148,6 +155,9 @@ The API reads process environment variables. Compose reads `.env` for interpolat
 | --- | --- | --- |
 | `DATABASE_URL` | Required for API and worker | PostgreSQL URL with an explicit host, username and database. The port defaults to 5432. Optional parameters are `sslmode`, `sslrootcert`, `sslcert` and `sslkey`. The default TLS mode is `verify-full`. |
 | `API_LISTEN_ADDR` | `127.0.0.1:8080` | An IPv4 or bracketed IPv6 socket address with a nonzero port |
+| `API_AUTH_MODE` | Required for native HTTP serving; Compose sets `trusted-local` | `trusted-local` for local demos or `entra` for bearer validation |
+| `API_AUTH_CONFIG` | Required in `entra` mode | Operator-owned identity configuration containing trusted public keys and team permissions |
+| `AZURE_PLAN_TARGETS`, `AZURE_PLAN_TEMPLATE` | Both unset by default | Operator-owned target registry and compiled workload template for offline planning |
 | `DATABASE_MAX_CONNECTIONS` | `10` | 1–100 |
 | `DATABASE_ACQUIRE_TIMEOUT_MS` | `3000` | 100–60000 ms |
 | `API_READINESS_TIMEOUT_MS` | `1000` | 50–10000 ms |
@@ -167,6 +177,7 @@ docker compose -f compose.yaml -f compose.host-db.yaml up --build -d --wait db
 # For the generated one-line .env and the default PostgreSQL port.
 password="$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)"
 export DATABASE_URL="postgresql://fabric:${password}@127.0.0.1:5432/fabric?sslmode=disable"
+export API_AUTH_MODE=trusted-local
 cargo run --locked -p platform-api
 ```
 
@@ -175,6 +186,7 @@ The optional [Compose overlay](compose.host-db.yaml) publishes PostgreSQL to loo
 ```powershell
 $password = (Get-Content -LiteralPath .env | Where-Object { $_ -like 'POSTGRES_PASSWORD=*' }) -replace '^POSTGRES_PASSWORD=', ''
 $env:DATABASE_URL = "postgresql://fabric:${password}@127.0.0.1:5432/fabric?sslmode=disable"
+$env:API_AUTH_MODE = "trusted-local"
 cargo run --locked -p platform-api
 ```
 
@@ -201,7 +213,9 @@ node scripts/smoke.mjs
 
 Phase 3 local validation passed 22 database-free tests and 13 opt-in PostgreSQL tests, including all 25 Phase 1 and 2 tests. The shared CI script and the standalone Phase 2 demo passed. The containerized checks covered worker recovery after a database outage, an interrupted job, graceful shutdown with work in flight, concurrent workers, retries, and dead-letter requeue.
 
-GitHub Actions and Azure Pipelines use the same [validation script](scripts/ci.sh) and run on pushes to `main` or `master`. The script starts a disposable Compose database, runs the opt-in PostgreSQL tests, then runs the smoke test and Phase 3 fault demo in separate disposable stacks. See `azure-pipelines.yml` for the Microsoft-hosted Ubuntu job. For Azure Repos, configure PR validation through the target branch's build validation policy.
+Phase 4 local validation passed 31 database-free tests and 17 opt-in PostgreSQL tests, including all 35 baseline tests. The shared CI script and standalone Phase 2 demo passed. Bicep 0.47.16 linted and compiled 14 templates and built 12 parameter sets. The authenticated Phase 4 demo verified artifact digests and single-use approval through the containerized API and worker.
+
+GitHub Actions and Azure Pipelines use the same [validation script](scripts/ci.sh) and run on pushes to `main` or `master`. The script runs the opt-in suites against disposable PostgreSQL, then runs smoke, durable execution and Phase 4 fixture demos in separate Compose stacks. The Phase 4 demo runs Bicep compile and lint checks. See `azure-pipelines.yml` for the Microsoft-hosted Ubuntu job. For Azure Repos, configure PR validation through the target branch's build validation policy.
 
 ## Security limitations
 
