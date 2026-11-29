@@ -8,7 +8,7 @@ $allowedWorkspace = @{
     'platform-application' = @('platform-domain')
     'platform-infrastructure' = @('platform-domain', 'platform-application')
     'platform-api' = @('platform-domain', 'platform-application', 'platform-infrastructure')
-    'platform-worker' = @('platform-infrastructure')
+    'platform-worker' = @('platform-application', 'platform-infrastructure')
 }
 $innerCrates = @('platform-domain', 'platform-application')
 $allowedExternal = @{

@@ -1,3 +1,5 @@
+#[path = "postgres/execution.rs"]
+mod execution;
 mod support;
 
 use std::time::Duration;

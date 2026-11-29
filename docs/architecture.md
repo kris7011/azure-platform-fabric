@@ -1,6 +1,6 @@
 # Architecture
 
-The five-crate Rust workspace runs an HTTP API, an optional lifecycle-only worker, and PostgreSQL. Workload streams are keyed by validated name. Commands reconstruct the aggregate from ordered events and commit each new event with its command receipt and the workload projection. Catalog and manifest queries read the projection. The bounded history query reads event envelopes directly.
+The five-crate Rust workspace runs an HTTP API, an execution worker, and PostgreSQL. Workload streams are keyed by validated name. Commands reconstruct the aggregate from ordered events and commit each new event with its receipt and workload projection. New manifest events also create an outbox message in that transaction. Catalog and manifest queries read the projection, and execution queries read durable job and receipt state.
 
 ## Crate dependencies
 
@@ -9,7 +9,8 @@ flowchart LR
     API["platform-api<br/>Axum routes, YAML and CLI"] --> Infra["platform-infrastructure<br/>SQLx and runtime adapters"]
     API --> App["platform-application<br/>Command and query handlers and ports"]
     API --> Domain["platform-domain<br/>Validated values, aggregate and events"]
-    Worker["platform-worker<br/>Process lifecycle"] --> Infra
+    Worker["platform-worker<br/>Tokio loop, handler dispatch and CLI"] --> Infra
+    Worker --> App
     Infra --> App
     Infra --> Domain
     App --> Domain
@@ -37,7 +38,7 @@ sequenceDiagram
         Handler->>DB: Lock stream and load events in version order
         Handler->>Aggregate: Reconstruct, decide and apply next event
         alt Valid transition at expected version
-            Handler->>DB: Append event, update projection and commit receipt
+            Handler->>DB: Append event, update projection and enqueue manifest outbox message
             DB-->>Handler: Committed event and version
             Handler-->>API: Updated intent
         else Invalid transition or stale version
@@ -102,6 +103,73 @@ PostgreSQL readers keep a committed view throughout the rebuild. Writers wait on
 
 ## Process lifecycle and scope
 
-The API validates configuration, connects its bounded pool, and applies embedded migrations before binding HTTP. Liveness responds directly. Readiness issues `SELECT 1` with a deadline that includes pool acquisition. During normal serving, shutdown drains HTTP requests and closes the pool within the configured deadline. Shutdown also interrupts startup, including a wait on migration locks. The worker runs its lifecycle without connecting to PostgreSQL.
+The API validates configuration, connects its bounded pool, and applies embedded migrations before binding HTTP. Liveness responds directly. Readiness issues `SELECT 1` with a deadline that includes pool acquisition. During normal serving, shutdown drains HTTP requests and closes the pool within the configured deadline. Shutdown also interrupts startup, including a wait on migration locks. The worker validates the installed migration version and checksum, polls PostgreSQL and drains its in-flight tasks within a separate deadline.
 
-Phase 3 plans a transactional outbox, durable worker claims, bounded retries, idempotent effects and reconciliation. Live Azure activity is a later, explicitly approved operation. [Roadmap](../ROADMAP.md)
+## Outbox dispatch
+
+```mermaid
+sequenceDiagram
+    participant Command as Manifest command
+    participant DB as PostgreSQL
+    participant Dispatcher as Worker dispatcher
+    Command->>DB: Commit receipt, event, projection and outbox together
+    Dispatcher->>DB: Lock a batch of pending messages and skip locked rows
+    Dispatcher->>DB: Insert one job per message and mark dispatch in one statement
+    DB-->>Dispatcher: Commit jobs and dispatch markers
+    Note over DB,Dispatcher: A stopped dispatcher leaves either the pending message or its committed job
+```
+
+## Worker claim, execution and acknowledgement
+
+```mermaid
+sequenceDiagram
+    participant Worker
+    participant DB as PostgreSQL
+    participant Handler as Local handler
+    Worker->>DB: Lock eligible job and persist lease and attempt
+    DB-->>Worker: Commit and return worker ID and generation
+    Worker->>Handler: Compute typed desired state
+    opt Handler is still running at heartbeat
+        Worker->>DB: Renew the matching unexpired lease
+    end
+    Handler-->>Worker: Local result or classified failure
+    Worker->>DB: Lock job and verify lease owner, generation and expiry
+    alt Valid lease and successful result
+        Worker->>DB: Commit monotonic desired state, receipt, attempt and acknowledgement
+    else Valid lease and classified failure
+        Worker->>DB: Commit failure and retry time or dead letter
+    else Lease lost
+        DB-->>Worker: Refuse the stale acknowledgement
+    end
+```
+
+## Lease expiration and recovery
+
+```mermaid
+sequenceDiagram
+    participant A as Interrupted worker
+    participant DB as PostgreSQL
+    participant B as Recovering worker
+    A->>DB: Claim and commit generation N
+    Note over A,DB: Worker stops before a durable acknowledgement
+    B->>DB: Find and lock the expired claim
+    B->>DB: End the attempt and persist retry time or dead letter
+    B->>DB: Claim a due retry at generation N plus 1
+    A->>DB: Late renewal or acknowledgement for generation N
+    DB-->>A: No matching valid lease
+```
+
+## Retry and dead-letter lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending: Dispatch
+    Pending --> Running: Claim and record attempt
+    Running --> RetryScheduled: Transient failure or expiry with attempts left
+    RetryScheduled --> Running: Eligible retry gets a new lease
+    Running --> Succeeded: Receipt and acknowledgement commit
+    Running --> DeadLettered: Permanent failure or exhausted attempts
+    DeadLettered --> Pending: Explicit local requeue
+```
+
+The worker and local administrative CLI recover missing execution bookkeeping without rewriting history. Future external effects require a separate idempotency and reconciliation contract. [Execution and recovery details](durable-execution.md) · [Roadmap](../ROADMAP.md)

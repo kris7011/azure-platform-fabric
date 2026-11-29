@@ -75,6 +75,7 @@ async function smoke() {
   assert.equal(query('SELECT current_database()'), 'fabric');
   assert.equal(query('SELECT EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version = 1 AND success)'), 't');
   assert.equal(query('SELECT EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version = 2 AND success)'), 't');
+  assert.equal(query('SELECT EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version = 3 AND success)'), 't');
   assert.equal(query("SELECT to_regclass('public.workload_projection')"), 'workload_projection');
   const database = compose('ps', '--quiet', 'db');
   assert.equal(docker('inspect', '--format', '{{len .HostConfig.PortBindings}}', database), '0');
@@ -126,6 +127,7 @@ async function smoke() {
   })).body.error.code, 'route_not_found');
   console.log('HTTP contract, migrations, and container boundaries passed.');
   const intent = await runPhase2Demo(base, () => compose('exec', '-T', 'api', 'platform-api', 'rebuild-projection'));
+  await waitFor(async () => (await request('GET', `/v1/workloads/${intent.name}/execution`, 200)).body.state === 'succeeded', 'worker did not execute manifest');
 
   compose('stop', 'db');
   assert.equal((await request('GET', '/health/live', 200)).body.status, 'live');
@@ -139,6 +141,8 @@ async function smoke() {
     return response.status === 200;
   }, 'readiness did not recover');
   assert.deepEqual((await request('GET', recordPath, 200)).body, record);
+  const recovered = await runPhase2Demo(base, () => compose('exec', '-T', 'api', 'platform-api', 'rebuild-projection'));
+  await waitFor(async () => (await request('GET', `/v1/workloads/${recovered.name}/execution`, 200)).body.state === 'succeeded', 'worker did not recover after the database outage');
   console.log('Database outage, readiness recovery, and persistence passed.');
 
   await lockTable('_sqlx_migrations', 'smoke-migration-lock');
@@ -167,6 +171,7 @@ async function smoke() {
     assert.equal(docker('inspect', '--format', '{{.State.ExitCode}}', container), '0');
   }
   assert.match(docker('logs', worker), /worker stopped/);
+  assert.ok(!docker('logs', worker).includes(password), 'worker log contained a database credential');
   const apiLogs = docker('logs', api);
   const entries = apiLogs.split(/\r?\n/).map(line => JSON.parse(line));
   const registration = entries.find(entry => entry.span?.correlation_id === requestId);
