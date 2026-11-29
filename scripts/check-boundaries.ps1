@@ -13,7 +13,7 @@ $allowedWorkspace = @{
 $innerCrates = @('platform-domain', 'platform-application')
 $allowedExternal = @{
     'platform-domain' = @('thiserror')
-    'platform-application' = @('thiserror', 'uuid')
+    'platform-application' = @('thiserror', 'uuid', 'serde', 'serde_json', 'sha2', 'hex')
 }
 $members = @($workspace.packages.name)
 

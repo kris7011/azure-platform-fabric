@@ -16,11 +16,15 @@ pool:
 jobs:
   - job: BuildTest
     displayName: Format, lint, build and test
-    timeoutInMinutes: 25
+    timeoutInMinutes: 35
     steps:
       - checkout: self
         persistCredentials: false
       - bash: rustup show
         displayName: Install the pinned Rust toolchain
+      - task: NodeTool@0
+        inputs:
+          versionSource: spec
+          versionSpec: '24.15.0'
       - bash: bash scripts/ci.sh
         displayName: Run validation

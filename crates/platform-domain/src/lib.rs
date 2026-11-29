@@ -2,6 +2,7 @@ use std::fmt;
 
 use thiserror::Error;
 
+pub mod azure;
 pub mod execution;
 mod intent;
 pub use intent::{Aggregate, Environment, Event, EventError, EventKind, Manifest};

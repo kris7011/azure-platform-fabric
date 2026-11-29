@@ -1,8 +1,13 @@
+mod auth;
 mod correlation;
 mod error;
 mod execution;
 mod intent;
 mod manifest;
+mod planning;
+
+pub use auth::AuthMode;
+pub use planning::planner_from_env;
 
 use std::{sync::Arc, time::Duration};
 
@@ -16,8 +21,12 @@ use axum::{
 };
 use correlation::{CorrelationId, correlate};
 use error::{ApiError, ErrorKind};
-use platform_application::{WorkloadCommands, WorkloadQueries};
-use platform_domain::Workload;
+use platform_application::{
+    WorkloadCommands, WorkloadQueries,
+    access::{Actor, Permission},
+    planning::{Planner, Planning},
+};
+use platform_domain::{Slug, Workload};
 use platform_infrastructure::postgres::Postgres;
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
@@ -27,19 +36,28 @@ struct AppState {
     queries: WorkloadQueries<Postgres>,
     database: Postgres,
     readiness_timeout: Duration,
+    planning: Option<Planning<Postgres>>,
 }
 
 pub fn app(database: Postgres, readiness_timeout: Duration) -> Router {
+    configured_app(database, readiness_timeout, AuthMode::TrustedLocal, None)
+}
+
+pub fn configured_app(
+    database: Postgres,
+    readiness_timeout: Duration,
+    mode: AuthMode,
+    planner: Option<Planner>,
+) -> Router {
     let state = Arc::new(AppState {
         commands: WorkloadCommands::new(database.clone()),
         queries: WorkloadQueries::new(database.clone()),
+        planning: planner.map(|planner| Planning::new(database.clone(), planner)),
         database,
         readiness_timeout,
     });
 
-    Router::new()
-        .route("/health/live", get(live))
-        .route("/health/ready", get(ready))
+    let protected = Router::new()
         .route("/v1/workloads", post(register))
         .route("/v1/workloads/{name}", get(get_workload))
         .route("/v1/workload-manifests", post(intent::submit))
@@ -53,6 +71,12 @@ pub fn app(database: Postgres, readiness_timeout: Duration) -> Router {
         .route("/v1/jobs/dead-letter", get(execution::dead_letters))
         .route("/v1/jobs/{id}", get(execution::job))
         .route("/v1/jobs/{id}/attempts", get(execution::attempts))
+        .merge(planning::routes())
+        .route_layer(middleware::from_fn_with_state(mode, auth::authenticate));
+    Router::new()
+        .route("/health/live", get(live))
+        .route("/health/ready", get(ready))
+        .merge(protected)
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(4 * 1024))
@@ -114,11 +138,13 @@ impl From<Workload> for WorkloadResponse {
 async fn register(
     State(state): State<Arc<AppState>>,
     Extension(id): Extension<CorrelationId>,
+    Extension(actor): Extension<Actor>,
     payload: Result<Json<RegisterWorkload>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
     let Json(input) = payload.map_err(|rejection| id.error(ErrorKind::from(rejection)))?;
-    let workload = state
-        .commands
+    auth::workload_name(input.name.clone(), id)?;
+    let owner = Slug::parse(input.owner.clone()).map_err(|_| id.error(ErrorKind::InvalidOwner))?;
+    let workload = auth::workload_writer(&state, &actor, &owner, id)?
         .register(input.name, input.owner, id.value())
         .await
         .map_err(|error| id.error(ErrorKind::from(error)))?;
@@ -134,14 +160,17 @@ async fn register(
 async fn get_workload(
     State(state): State<Arc<AppState>>,
     Extension(id): Extension<CorrelationId>,
+    Extension(actor): Extension<Actor>,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Json<WorkloadResponse>, ApiError> {
     let Path(name) = path.map_err(|_| id.error(ErrorKind::InvalidName))?;
+    auth::require(&actor, Permission::Reader, None, id)?;
     let workload = state
         .queries
         .get(name)
         .await
         .map_err(|error| id.error(ErrorKind::from(error)))?;
+    auth::require(&actor, Permission::Reader, Some(&workload.owner), id)?;
     Ok(Json(WorkloadResponse::from(workload)))
 }
 

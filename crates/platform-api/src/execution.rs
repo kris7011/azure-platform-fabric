@@ -9,6 +9,7 @@ use axum::{
     http::header,
     response::IntoResponse,
 };
+use platform_application::access::{Actor, Permission};
 use platform_application::execution::queries::{ExecutionReader, JobDetails, PageSize};
 use platform_domain::Slug;
 use serde::Deserialize;
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    AppState,
+    AppState, auth,
     correlation::{CorrelationId, hyphenated_uuid},
     error::{ApiError, ErrorKind},
 };
@@ -59,9 +60,11 @@ fn render_job(job: JobDetails) -> Value {
 pub(super) async fn status(
     State(state): State<Arc<AppState>>,
     Extension(id): Extension<CorrelationId>,
+    Extension(actor): Extension<Actor>,
     path: JobPath,
 ) -> Result<impl IntoResponse, ApiError> {
     let name = name(path, id)?;
+    auth::require_reader(&state, &actor, &name, id).await?;
     let execution = state
         .database
         .workload_execution(&name)
@@ -79,14 +82,23 @@ pub(super) async fn status(
 pub(super) async fn job(
     State(state): State<Arc<AppState>>,
     Extension(id): Extension<CorrelationId>,
+    Extension(actor): Extension<Actor>,
     path: JobPath,
 ) -> Result<impl IntoResponse, ApiError> {
+    auth::require(&actor, Permission::Reader, None, id)?;
     let job = state
         .database
         .job(job_id(path, id)?)
         .await
         .map_err(|_| id.error(ErrorKind::Internal))?
         .ok_or_else(|| id.error(ErrorKind::JobNotFound))?;
+    auth::require_reader(
+        &state,
+        &actor,
+        &auth::workload_name(job.stream_id.clone(), id)?,
+        id,
+    )
+    .await?;
     Ok(response(render_job(job)))
 }
 
@@ -136,6 +148,7 @@ fn page<T, C>(
 pub(super) async fn workload_jobs(
     State(state): State<Arc<AppState>>,
     Extension(id): Extension<CorrelationId>,
+    Extension(actor): Extension<Actor>,
     path: JobPath,
     parameters: Result<Query<WorkloadPage>, QueryRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -145,6 +158,7 @@ pub(super) async fn workload_jobs(
         size(parameters.limit, id)?,
         cursor(parameters.after_version, id)?,
     );
+    auth::require_reader(&state, &actor, &name, id).await?;
     state
         .queries
         .get(name.to_string())
@@ -164,21 +178,24 @@ pub(super) async fn workload_jobs(
 pub(super) async fn attempts(
     State(state): State<Arc<AppState>>,
     Extension(id): Extension<CorrelationId>,
+    Extension(actor): Extension<Actor>,
     path: JobPath,
     parameters: Result<Query<AttemptPage>, QueryRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
+    auth::require(&actor, Permission::Reader, None, id)?;
     let job_id = job_id(path, id)?;
     let Query(parameters) = parameters.map_err(|_| id.error(ErrorKind::InvalidExecutionPage))?;
     let (size, after) = (
         size(parameters.limit, id)?,
         cursor(parameters.after_generation, id)?,
     );
-    state
+    let job = state
         .database
         .job(job_id)
         .await
         .map_err(|_| id.error(ErrorKind::Internal))?
         .ok_or_else(|| id.error(ErrorKind::JobNotFound))?;
+    auth::require_reader(&state, &actor, &auth::workload_name(job.stream_id, id)?, id).await?;
     let attempts = state
         .database
         .attempts(job_id, after, size)
@@ -197,8 +214,10 @@ pub(super) async fn attempts(
 pub(super) async fn dead_letters(
     State(state): State<Arc<AppState>>,
     Extension(id): Extension<CorrelationId>,
+    Extension(actor): Extension<Actor>,
     parameters: Result<Query<DeadPage>, QueryRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
+    auth::require(&actor, Permission::Operator, None, id)?;
     let Query(parameters) = parameters.map_err(|_| id.error(ErrorKind::InvalidExecutionPage))?;
     let after = match parameters.after_id {
         Some(value) => parse_id(&value).ok_or_else(|| id.error(ErrorKind::InvalidExecutionPage))?,

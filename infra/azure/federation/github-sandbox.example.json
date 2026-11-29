@@ -1,0 +1,7 @@
+{
+  "name": "fabric-sandbox-github",
+  "issuer": "https://token.actions.githubusercontent.com",
+  "subject": "repo:example-org/example-fabric:environment:fabric-sandbox",
+  "audiences": ["api://AzureADTokenExchange"],
+  "description": "Review-only example for a protected GitHub environment"
+}

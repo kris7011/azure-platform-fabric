@@ -1,5 +1,7 @@
+pub mod access;
 mod commands;
 pub mod execution;
+pub mod planning;
 mod queries;
 
 use platform_domain::Slug;
@@ -19,6 +21,8 @@ pub enum CatalogError {
     InvalidName,
     #[error("invalid workload owner")]
     InvalidOwner,
+    #[error("access denied")]
+    Forbidden,
     #[error("manifest name does not match the target workload")]
     NameMismatch,
     #[error("workload already exists")]

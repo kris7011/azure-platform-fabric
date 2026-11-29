@@ -21,6 +21,7 @@ services:
       target: api
     environment:
       API_LISTEN_ADDR: "0.0.0.0:8080"
+      API_AUTH_MODE: trusted-local
       DATABASE_URL: "postgresql://fabric:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env or the environment}@db:5432/fabric?sslmode=disable"
       RUST_LOG: ${RUST_LOG:-info}
     depends_on:
