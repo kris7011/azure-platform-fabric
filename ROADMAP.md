@@ -1,14 +1,14 @@
 # Roadmap
 
-Phases 1–4 implement the local foundation, declarative intent, durable execution and offline Azure planning. Phases 5–7 describe intended deliverables and acceptance criteria. The local development path remains subscription-free across phases. Cloud work requires explicit approval for the target tenant, subscription and operation.
+Phases 1–5 implement the local foundation, declarative intent, durable execution, offline Azure planning, and local governance and FinOps. Phases 6–7 describe intended deliverables and acceptance criteria. The local development path remains subscription-free across phases. Cloud work requires explicit approval for the target tenant, subscription and operation.
 
 | Phase | Status | Planned outcome |
 | --- | --- | --- |
 | 1. Platform foundation | Implemented | Rust workspace, workload catalog, PostgreSQL, operational HTTP contract, Docker and build pipelines |
 | 2. Declarative intent | Implemented and hosted CI verified | Versioned YAML manifests, CQRS, event sourcing and replayable query models |
 | 3. Durable execution | Implemented and hosted CI verified | Transactional outbox, leased jobs, idempotent local desired state, retries, reconciliation and failure drills |
-| 4. Azure landing zones | Offline implementation verified locally | Bicep landing zones and private networking, Entra-format token validation, scoped roles and durable planning and approval |
-| 5. Governance and cost | Planned | Azure Policy, ISO/IEC 27001 mappings, audit evidence and FinOps |
+| 4. Azure landing zones | Offline implementation, hosted CI verified | Bicep landing zones and private networking, Entra-format token validation, scoped roles and durable planning and approval |
+| 5. Governance and cost | Implemented, locally verified | Azure Policy as code, local evaluation, exceptions, governed approvals, audit evidence, candidate ISO/IEC 27001 mapping and FinOps |
 | 6. Observability and operations | Planned | OpenTelemetry, Prometheus, Grafana, SLOs and incident response |
 | 7. Developer experience | Planned | React and TypeScript portal, documented AI-assisted workflows and scoped MCP tools |
 
@@ -34,11 +34,13 @@ Implemented a tenant hierarchy and subscription placement graph, hub and spokes,
 
 The [fixture demo](scripts/phase4-demo.mjs) exercises compilation, signed identities, approvals and disabled cloud execution. PIM, federation, provider permissions and sandbox deployment and teardown are designed for future verification. [Azure identity matrix](docs/azure-identity.md) · [Sandbox runbook](docs/runbooks/azure-sandbox.md)
 
+Phase 4 merged in [PR #3](https://github.com/kris7011/azure-platform-fabric/pull/3). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46256051443) and [hosted main CI for `410e09b`](https://github.com/kris7011/azure-platform-fabric/actions/runs/46256855825) passed.
+
 ## Phase 5 — Governance and cost
 
-Define Azure Policy initiatives for allowed regions, required ownership and cost tags, and network exposure. Record policy exceptions with expiry, an owner and approval. Model a cost allocation schema and use Azure Cost Management budgets or exports when approved. Correlate deployment changes, actors, approvals, policy results and costs in an evidence inventory. Map candidate evidence to scoped ISO/IEC 27001 control objectives and document integrity, retention and reviewer responsibilities.
+Implemented [Azure Policy definitions, an initiative and reviewable assignments](docs/azure-policy.md), and a [local evaluator](docs/local-governance.md) that reads the exact compiled artifacts and fails closed on anything it cannot resolve. [Exceptions](docs/policy-exceptions.md) bind one finding of one plan to an independent approval and an expiry. [Approvals](docs/governance-approvals.md) require current governance evidence when issued and again when consumed. The [evidence registry](docs/audit-evidence.md) connects events, receipts, plans, evaluations, exceptions, approvals, costs and budgets, and the [candidate ISO/IEC 27001 mapping](docs/iso27001-evidence.md) reports from it. [FinOps](docs/finops.md) imports synthetic records, allocates them exactly with historical ownership and evaluates [budgets](docs/budgets.md).
 
-Exit criteria include reproducible evidence generation from labeled fixtures, an explicit distinction between observed and fixture data, and reviewable mappings from a policy result and a cost item to a workload owner.
+Local exit criteria covered reproducible evidence from labeled fixtures, a source classification on every record, and traces from a policy result and a cost item to the workload owner. Local validation passed 64 database-free tests and 36 opt-in PostgreSQL tests, including all 48 baseline tests. The [demo](scripts/phase5-demo.mjs) exercises the governance and cost flows end to end. Policy assignment, exemptions, compliance state, Cost Management exports and budgets in a real tenant remain unverified and need separate authorization. Hosted CI for this phase is pending.
 
 ## Phase 6 — Observability and operations
 

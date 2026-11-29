@@ -5,7 +5,7 @@ use platform_application::{
 
 use super::{identity::*, *};
 
-const PLANS: &str = "/v1/workloads/ledger/azure-plans";
+pub const PLANS: &str = "/v1/workloads/ledger/azure-plans";
 const MANIFESTS: &str = "/v1/workload-manifests";
 const MANIFEST: &str = "/v1/workloads/ledger/manifest";
 const INTENT: &str = "apiVersion: platform.fabric/v1\nkind: Workload\nmetadata: {name: ledger, owner: ledger-team}\nspec: {environment: development}\n";
@@ -15,7 +15,8 @@ const FIXTURE_TEMPLATE: &[u8] = br#"{
     "parameters":{"environment":{"type":"string"},"location":{"type":"string"},"workload":{"type":"string"},
         "owner":{"type":"string"},"storageAccountName":{"type":"string"}}
 }"#;
-const TARGETS: &[u8] = include_bytes!("../../../../infra/azure/targets.example.json");
+pub const AZURE_TARGETS: &[u8] = include_bytes!("../../../../infra/azure/targets.example.json");
+const TARGETS: &[u8] = AZURE_TARGETS;
 
 fn secured(pool: &PgPool, template: &[u8]) -> Router {
     let planner = Planner::new(serde_json::from_slice(TARGETS).unwrap(), template).unwrap();
@@ -27,7 +28,7 @@ fn secured(pool: &PgPool, template: &[u8]) -> Router {
     )
 }
 
-async fn request(
+pub async fn request(
     router: &Router,
     subject: Uuid,
     mut req: Request<Body>,
@@ -46,14 +47,14 @@ async fn request(
     body
 }
 
-fn json_post(path: &str, body: Value) -> Request<Body> {
+pub fn json_post(path: &str, body: Value) -> Request<Body> {
     Request::post(path)
         .header("content-type", "application/json")
         .body(body.to_string().into())
         .unwrap()
 }
 
-fn update(owner: &str, environment: &str) -> Request<Body> {
+pub fn update(owner: &str, environment: &str) -> Request<Body> {
     let mut req = yaml(
         Method::PUT,
         MANIFEST,
@@ -67,7 +68,7 @@ fn update(owner: &str, environment: &str) -> Request<Body> {
     req
 }
 
-async fn submit(router: &Router, environment: &str) {
+pub async fn submit(router: &Router, environment: &str) {
     request(
         router,
         AUTHOR,
@@ -82,7 +83,7 @@ async fn submit(router: &Router, environment: &str) {
     .await;
 }
 
-async fn complete(pool: &PgPool) -> Uuid {
+pub async fn complete(pool: &PgPool) -> Uuid {
     let database = Postgres::new(pool.clone());
     assert_eq!(database.dispatch(4).await.unwrap(), 1);
     let job = database
@@ -100,7 +101,7 @@ async fn complete(pool: &PgPool) -> Uuid {
     job.lease.job_id
 }
 
-async fn create(router: &Router, version: i64) -> Plan {
+pub async fn create(router: &Router, version: i64) -> Plan {
     let plan = request(
         router,
         AUTHOR,
@@ -111,11 +112,11 @@ async fn create(router: &Router, version: i64) -> Plan {
     serde_json::from_value(plan).unwrap()
 }
 
-fn plan_path(plan: &Plan) -> String {
+pub fn plan_path(plan: &Plan) -> String {
     format!("{PLANS}/{}", plan.id)
 }
 
-fn check(plan: &Plan, operation: &str) -> Value {
+pub fn check(plan: &Plan, operation: &str) -> Value {
     json!({"operation":operation,"binding":Binding::from(plan)})
 }
 

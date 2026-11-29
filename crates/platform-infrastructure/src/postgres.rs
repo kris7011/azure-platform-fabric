@@ -5,8 +5,11 @@ use crate::config::DatabaseConfig;
 pub static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
 
 mod events;
+mod evidence;
 mod execution;
 mod execution_queries;
+mod finops;
+mod governance;
 mod planning;
 pub use events::PostgresCommand;
 

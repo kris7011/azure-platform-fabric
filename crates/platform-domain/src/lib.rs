@@ -4,6 +4,8 @@ use thiserror::Error;
 
 pub mod azure;
 pub mod execution;
+pub mod finops;
+pub mod governance;
 mod intent;
 pub use intent::{Aggregate, Environment, Event, EventError, EventKind, Manifest};
 

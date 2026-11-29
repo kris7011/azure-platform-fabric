@@ -52,7 +52,7 @@ function prepare() {
   }));
   const mounts = [[authFile, '/phase4/identity.json'], [targets, '/phase4/targets.json'], [template, '/phase4/workload.json']];
   writeFileSync(override, JSON.stringify({services: {api: {
-    environment: {API_AUTH_MODE: 'entra', API_AUTH_CONFIG: mounts[0][1],
+    environment: {API_AUTH_MODE: 'entra', API_AUTH_CONFIG: mounts[0][1], GOVERNANCE_MODE: 'legacy-ungoverned',
       AZURE_PLAN_TARGETS: mounts[1][1], AZURE_PLAN_TEMPLATE: mounts[2][1]},
     volumes: mounts.map(([source, target]) => ({type: 'bind', source, target, read_only: true,
       bind: {create_host_path: false}})),

@@ -1,0 +1,77 @@
+{
+  "schema": "platform.fabric/budgets/v1",
+  "budgets": [
+    {
+      "id": "ledger-monthly",
+      "version": 1,
+      "scope": {
+        "kind": "workload",
+        "value": "phase5-ledger"
+      },
+      "from": "2026-11",
+      "to": "2026-11",
+      "currency": "EUR",
+      "basis": "estimated",
+      "amount": "100",
+      "thresholds": [
+        50,
+        80,
+        100
+      ]
+    },
+    {
+      "id": "payments-team-monthly",
+      "version": 1,
+      "scope": {
+        "kind": "team",
+        "value": "demo-payments-team"
+      },
+      "from": "2026-11",
+      "to": "2026-11",
+      "currency": "EUR",
+      "basis": "estimated",
+      "amount": "150",
+      "thresholds": [
+        50,
+        80,
+        100
+      ]
+    },
+    {
+      "id": "sandbox-monthly",
+      "version": 1,
+      "scope": {
+        "kind": "environment",
+        "value": "sandbox"
+      },
+      "from": "2026-11",
+      "to": "2026-11",
+      "currency": "EUR",
+      "basis": "estimated",
+      "amount": "200",
+      "thresholds": [
+        50,
+        80,
+        100
+      ]
+    },
+    {
+      "id": "production-subscription-monthly",
+      "version": 1,
+      "scope": {
+        "kind": "subscription",
+        "value": "10000000-0000-4000-8000-000000000005"
+      },
+      "from": "2026-11",
+      "to": "2026-11",
+      "currency": "EUR",
+      "basis": "estimated",
+      "amount": "150",
+      "thresholds": [
+        50,
+        80,
+        100
+      ]
+    }
+  ]
+}

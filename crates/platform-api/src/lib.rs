@@ -1,12 +1,15 @@
+pub mod admin;
 mod auth;
 mod correlation;
 mod error;
 mod execution;
+mod governance;
 mod intent;
 mod manifest;
 mod planning;
 
 pub use auth::AuthMode;
+pub use governance::governor_from_env;
 pub use planning::planner_from_env;
 
 use std::{sync::Arc, time::Duration};
@@ -24,6 +27,7 @@ use error::{ApiError, ErrorKind};
 use platform_application::{
     WorkloadCommands, WorkloadQueries,
     access::{Actor, Permission},
+    governance::Governor,
     planning::{Planner, Planning},
 };
 use platform_domain::{Slug, Workload};
@@ -49,10 +53,21 @@ pub fn configured_app(
     mode: AuthMode,
     planner: Option<Planner>,
 ) -> Router {
+    governed_app(database, readiness_timeout, mode, planner, None)
+}
+
+/// A governor has no effect until its policy bundle is activated in the same database.
+pub fn governed_app(
+    database: Postgres,
+    readiness_timeout: Duration,
+    mode: AuthMode,
+    planner: Option<Planner>,
+    governor: Option<Governor>,
+) -> Router {
     let state = Arc::new(AppState {
         commands: WorkloadCommands::new(database.clone()),
         queries: WorkloadQueries::new(database.clone()),
-        planning: planner.map(|planner| Planning::new(database.clone(), planner)),
+        planning: planner.map(|planner| Planning::new(database.clone(), planner, governor)),
         database,
         readiness_timeout,
     });
@@ -72,6 +87,7 @@ pub fn configured_app(
         .route("/v1/jobs/{id}", get(execution::job))
         .route("/v1/jobs/{id}/attempts", get(execution::attempts))
         .merge(planning::routes())
+        .merge(governance::routes())
         .route_layer(middleware::from_fn_with_state(mode, auth::authenticate));
     Router::new()
         .route("/health/live", get(live))

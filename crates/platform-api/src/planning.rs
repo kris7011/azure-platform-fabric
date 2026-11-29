@@ -12,7 +12,7 @@ use axum::{
 };
 use platform_application::{
     access::{Actor, Permission, Principal},
-    planning::{ApprovalRequest, Check, PlanError, Planner, Planning},
+    planning::{ApprovalRequest, Caller, Check, PlanError, Planner, Planning, Targets},
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -23,7 +23,7 @@ use crate::{
     error::{ApiError, ErrorKind},
 };
 
-const NO_STORE: [(header::HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
+pub(super) const NO_STORE: [(header::HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
 type PlanPath = Result<Path<(String, String)>, PathRejection>;
 type ApprovalPath = Result<Path<(String, String, String)>, PathRejection>;
 
@@ -33,13 +33,23 @@ pub fn planner_from_env() -> Result<Option<Planner>, &'static str> {
     {
         return Ok(None);
     }
-    let targets = auth::configured_file("AZURE_PLAN_TARGETS", 64 * 1024)?;
-    let targets = serde_json::from_slice(&targets)
-        .map_err(|_| "Invalid Azure planning target configuration")?;
+    let targets = targets_from_env()?;
     let template = auth::configured_file("AZURE_PLAN_TEMPLATE", 2 * 1024 * 1024)?;
     Planner::new(targets, &template)
         .map(Some)
         .map_err(|_| "Invalid Azure target configuration or compiled workload template")
+}
+
+pub(super) fn targets_from_env() -> Result<Targets, &'static str> {
+    let targets = auth::configured_file("AZURE_PLAN_TARGETS", 64 * 1024)?;
+    serde_json::from_slice(&targets).map_err(|_| "Invalid Azure planning target configuration")
+}
+
+pub(super) fn caller(principal: &Principal, id: CorrelationId) -> Caller<'_> {
+    Caller {
+        principal,
+        correlation_id: id.value(),
+    }
 }
 
 pub(super) fn routes() -> Router<Arc<AppState>> {
@@ -73,11 +83,21 @@ impl From<PlanError> for ErrorKind {
             PlanError::WrongOperation => Self::AzureWrongOperation,
             PlanError::Expired => Self::AzureApprovalExpired,
             PlanError::Replayed => Self::AzureApprovalReplayed,
+            PlanError::GovernanceDisabled => Self::GovernanceDisabled,
+            PlanError::GovernanceRequired => Self::GovernanceRequired,
+            PlanError::GovernanceBlocked => Self::GovernanceBlocked,
+            PlanError::PolicyChanged => Self::PolicyChanged,
+            PlanError::EvaluationExpired => Self::PolicyEvaluationExpired,
+            PlanError::NotExemptable => Self::PolicyRuleNotExemptable,
+            PlanError::ExceptionExists => Self::PolicyExceptionExists,
+            PlanError::ExceptionDecided => Self::PolicyExceptionDecided,
+            PlanError::ExceptionInactive => Self::PolicyExceptionInactive,
+            PlanError::EvidenceIntegrity => Self::EvidenceIntegrity,
         }
     }
 }
 
-fn access<'a>(
+pub(super) fn access<'a>(
     state: &'a AppState,
     actor: &'a Actor,
     permission: Permission,
@@ -100,7 +120,7 @@ fn access<'a>(
     Ok((service, principal))
 }
 
-fn plan_id(value: &str, id: CorrelationId) -> Result<(), ApiError> {
+pub(super) fn plan_id(value: &str, id: CorrelationId) -> Result<(), ApiError> {
     if value.len() != 64
         || !value
             .bytes()
@@ -111,13 +131,16 @@ fn plan_id(value: &str, id: CorrelationId) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn approval_id(value: &str, id: CorrelationId) -> Result<Uuid, ApiError> {
+pub(super) fn approval_id(value: &str, id: CorrelationId) -> Result<Uuid, ApiError> {
     hyphenated_uuid(value)
         .filter(|id| !id.is_nil())
         .ok_or_else(|| id.error(ErrorKind::InvalidAzureRequest))
 }
 
-fn json<T>(body: Result<Json<T>, JsonRejection>, id: CorrelationId) -> Result<T, ApiError> {
+pub(super) fn json<T>(
+    body: Result<Json<T>, JsonRejection>,
+    id: CorrelationId,
+) -> Result<T, ApiError> {
     body.map(|Json(body)| body).map_err(|error| {
         let kind = error.into();
         id.error(if matches!(kind, ErrorKind::InvalidJson) {
@@ -145,7 +168,7 @@ async fn create(
     let Path(name) = path.map_err(|_| id.error(ErrorKind::InvalidAzureRequest))?;
     let name = auth::workload_name(name, id)?;
     let plan = service
-        .create(&name, principal, json(body, id)?.stream_version)
+        .create(&name, caller(principal, id), json(body, id)?.stream_version)
         .await
         .map_err(|error| id.error(error.into()))?;
     Ok((NO_STORE, Json(plan)))
@@ -180,7 +203,7 @@ async fn approve(
     let name = auth::workload_name(name, id)?;
     plan_id(&plan, id)?;
     let approval = service
-        .approve(&name, principal, &plan, json(body, id)?)
+        .approve(&name, caller(principal, id), &plan, json(body, id)?)
         .await
         .map_err(|error| id.error(error.into()))?;
     Ok((StatusCode::CREATED, NO_STORE, Json(approval)))
@@ -219,7 +242,7 @@ async fn validate(
     let result = service
         .validate(
             &name,
-            principal,
+            caller(principal, id),
             &plan,
             approval_id(&approval, id)?,
             json(body, id)?,

@@ -10,6 +10,13 @@ pub enum Permission {
     Planner,
     Approver,
     Operator,
+    PolicyEvaluator,
+    GovernanceReader,
+    ExceptionRequester,
+    ExceptionApprover,
+    CostReader,
+    /// Global: reads every team's evidence, costs and control reports.
+    Auditor,
 }
 
 impl Permission {
@@ -20,6 +27,12 @@ impl Permission {
             Self::Planner => "Fabric.Infrastructure.Plan",
             Self::Approver => "Fabric.Infrastructure.Approve",
             Self::Operator => "Fabric.Platform.Operate",
+            Self::PolicyEvaluator => "Fabric.Governance.Evaluate",
+            Self::GovernanceReader => "Fabric.Governance.Read",
+            Self::ExceptionRequester => "Fabric.Exceptions.Request",
+            Self::ExceptionApprover => "Fabric.Exceptions.Approve",
+            Self::CostReader => "Fabric.Costs.Read",
+            Self::Auditor => "Fabric.Platform.Audit",
         }
     }
 }
@@ -59,6 +72,46 @@ impl Actor {
                 Permission::Reader | Permission::Contributor | Permission::Operator
             ),
             Self::Authenticated(principal) => principal.allows(permission, owner),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn governance_permissions_are_explicit_and_never_local() {
+        let team = Slug::parse("team-a".into()).unwrap();
+        let other = Slug::parse("team-b".into()).unwrap();
+        for permission in [
+            Permission::PolicyEvaluator,
+            Permission::GovernanceReader,
+            Permission::ExceptionRequester,
+            Permission::ExceptionApprover,
+            Permission::CostReader,
+            Permission::Auditor,
+        ] {
+            assert!(!Actor::Local.allows(permission, None));
+            let mut principal = Principal {
+                id: PrincipalId {
+                    tenant_id: Uuid::nil(),
+                    object_id: Uuid::nil(),
+                },
+                permissions: vec![
+                    Permission::Reader,
+                    Permission::Contributor,
+                    Permission::Planner,
+                    Permission::Approver,
+                    Permission::Operator,
+                ],
+                teams: vec![team.clone()],
+                delegated: true,
+            };
+            assert!(!principal.allows(permission, Some(&team)));
+            principal.permissions = vec![permission];
+            assert!(principal.allows(permission, Some(&team)));
+            assert!(!principal.allows(permission, Some(&other)));
         }
     }
 }

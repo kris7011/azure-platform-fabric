@@ -11,6 +11,7 @@ resource spokeLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-0
   name: 'spoke-resolution'
   parent: blobZone
   location: 'global'
+  tags: tags
   properties: {
     virtualNetwork: { id: vnetId }
     registrationEnabled: false
