@@ -24,6 +24,9 @@ pub enum ErrorKind {
     StaleVersion,
     CommandIdConflict,
     InvalidPage,
+    InvalidJobId,
+    InvalidExecutionPage,
+    JobNotFound,
     ManifestNotFound,
     UnsupportedMediaType,
     PayloadTooLarge,
@@ -158,6 +161,21 @@ impl IntoResponse for ApiError {
                 StatusCode::BAD_REQUEST,
                 "invalid_event_page",
                 "Use after_version of zero or greater and limit from 1 to 50.",
+            ),
+            InvalidJobId => (
+                StatusCode::BAD_REQUEST,
+                "invalid_job_id",
+                "Provide a hyphenated, non-nil job UUID.",
+            ),
+            InvalidExecutionPage => (
+                StatusCode::BAD_REQUEST,
+                "invalid_execution_page",
+                "Use a valid exclusive cursor and limit from 1 to 50.",
+            ),
+            JobNotFound => (
+                StatusCode::NOT_FOUND,
+                "job_not_found",
+                "Execution job was not found.",
             ),
             ManifestNotFound => (
                 StatusCode::NOT_FOUND,

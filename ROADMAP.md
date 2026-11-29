@@ -1,12 +1,12 @@
 # Roadmap
 
-Phases 1 and 2 implement the local foundation and declarative intent. Phases 3–7 describe intended deliverables and acceptance criteria. The local development path remains subscription-free across phases. Cloud work is opt-in and requires explicit approval for the target tenant, subscription and operation.
+Phases 1–3 implement the local foundation, declarative intent and durable execution. Phases 4–7 describe intended deliverables and acceptance criteria. The local development path remains subscription-free across phases. Cloud work is opt-in and requires explicit approval for the target tenant, subscription and operation.
 
 | Phase | Status | Planned outcome |
 | --- | --- | --- |
 | 1. Platform foundation | Implemented | Rust workspace, workload catalog, PostgreSQL, operational HTTP contract, Docker and build pipelines |
-| 2. Declarative intent | Implemented locally | Versioned YAML manifests, CQRS, event sourcing and replayable query models |
-| 3. Durable execution | Planned | Transactional outbox, job processing, retries, reconciliation and failure drills |
+| 2. Declarative intent | Implemented and hosted CI verified | Versioned YAML manifests, CQRS, event sourcing and replayable query models |
+| 3. Durable execution | Implemented and locally verified | Transactional outbox, leased jobs, idempotent local desired state, retries, reconciliation and failure drills |
 | 4. Azure landing zones | Planned | Bicep modules, Azure networking, identity and an explicitly approved deployment path |
 | 5. Governance and cost | Planned | Azure Policy, ISO/IEC 27001 mappings, audit evidence and FinOps |
 | 6. Observability and operations | Planned | OpenTelemetry, Prometheus, Grafana, SLOs and incident response |
@@ -20,13 +20,13 @@ Register and retrieve a workload with a validated name and owner. Use the Rust w
 
 The API accepts `platform.fabric/v1` YAML for one workload kind. Commands use durable receipts and expected stream versions. Queries read a synchronously updated PostgreSQL projection, with event history available through version-cursor pagination. Phase 1 ownership is backfilled as one deterministic registration event per workload. The catalog HTTP contract remains compatible. [API and cutover](docs/declarative-intent.md)
 
-The local exit criteria are a manifest flowing from submission to query, deterministic projection rebuild, actionable validation errors, and stale writes rejected under concurrency. The [competency matrix](docs/competency-matrix.md) links the implementation and tests. Phase 2 hosted CI is pending.
+The local exit criteria covered manifest submission to query, deterministic projection rebuild, validation errors, and stale writes rejected under concurrency. The [Phase 2 PR](https://github.com/kris7011/azure-platform-fabric/pull/1) merged and the [hosted main CI run](https://github.com/kris7011/azure-platform-fabric/actions/runs/46152674134) passed for `4ab053c`.
 
 ## Phase 3 — Durable execution
 
-Develop the event-driven architecture around a transactional outbox. Commit domain events and outbox entries in the same transaction. Demonstrate distributed systems reliability with worker claiming, leases, bounded retries with backoff, terminal failure handling, and a local reconciliation loop. Give handlers stable idempotency keys and specify what happens if a process stops before acknowledging a job.
+New manifest commands atomically record events, receipts, projections, and execution outbox messages. The worker materializes and claims durable jobs, fences expired leases, applies monotonic local desired state, and persists retries and terminal failures. Local administration reconciles supported discrepancies and explicitly requeues dead letters without discarding their attempt history. [Durable execution](docs/durable-execution.md)
 
-Exit criteria include a local workflow that recovers from an interrupted worker, handles duplicate delivery without repeating a side effect, and exposes a failed job for manual investigation. Record recovery and replay steps in a runbook.
+Local validation passed 35 automated tests and the containerized drills for worker interruption, graceful drain, database outage recovery, duplicate delivery with one logical effect, and dead-letter requeue. Phase 3 hosted CI is pending. [Failure demo](scripts/phase3-demo.mjs) · [Worker recovery](docs/runbooks/worker-recovery.md)
 
 ## Phase 4 — Azure landing zones
 

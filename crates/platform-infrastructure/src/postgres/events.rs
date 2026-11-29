@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::Postgres;
 
 #[derive(FromRow)]
-struct EventRow {
+pub(super) struct EventRow {
     event_id: Uuid,
     stream_id: String,
     stream_version: i64,
@@ -37,7 +37,7 @@ struct ManifestPayload {
 }
 
 impl EventRow {
-    fn decode(self) -> Result<EventRecord, CatalogError> {
+    pub(super) fn decode(self) -> Result<EventRecord, CatalogError> {
         let kind = EventKind::decode(&self.event_type, self.event_schema_version)
             .map_err(CatalogError::storage)?;
         let event = match kind {
@@ -217,6 +217,15 @@ impl CommandTransaction for PostgresCommand {
         .await
         .map_err(CatalogError::storage)?;
         project(&mut self.0, name, state).await?;
+        if event.environment().is_some() {
+            sqlx::query("INSERT INTO execution_outbox (source_event_id, message_type, schema_version) VALUES ($1, $2, $3)")
+                .bind(event_id)
+                .bind(platform_application::execution::RECONCILE_WORKLOAD)
+                .bind(platform_application::execution::HANDLER_VERSION)
+                .execute(&mut *self.0)
+                .await
+                .map_err(CatalogError::storage)?;
+        }
         self.0.commit().await.map_err(CatalogError::storage)?;
         Ok(EventRecord {
             event_id,

@@ -43,9 +43,21 @@ services:
       context: .
       target: worker
     environment:
+      DATABASE_URL: "postgresql://fabric:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env or the environment}@db:5432/fabric?sslmode=disable"
       RUST_LOG: ${RUST_LOG:-info}
+      WORKER_POLL_MS: ${WORKER_POLL_MS:-250}
+      WORKER_LEASE_SECS: ${WORKER_LEASE_SECS:-20}
+      WORKER_RETRY_BASE_MS: ${WORKER_RETRY_BASE_MS:-500}
+      WORKER_RETRY_MAX_MS: ${WORKER_RETRY_MAX_MS:-30000}
+      WORKER_MAX_ATTEMPTS: ${WORKER_MAX_ATTEMPTS:-4}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      WORKER_SHUTDOWN_SECS: ${WORKER_SHUTDOWN_SECS:-8}
+    depends_on:
+      api:
+        condition: service_healthy
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 65s
 
 volumes:
   postgres-data:

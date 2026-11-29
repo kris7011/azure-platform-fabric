@@ -9,6 +9,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+platform-application.workspace = true
 platform-infrastructure.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+uuid.workspace = true

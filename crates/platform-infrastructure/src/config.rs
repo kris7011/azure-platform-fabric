@@ -1,5 +1,6 @@
 use std::{env, net::SocketAddr, str::FromStr, time::Duration};
 
+use platform_application::execution::RetryPolicy;
 use sqlx::{
     ConnectOptions,
     postgres::{PgConnectOptions, PgSslMode},
@@ -7,6 +8,7 @@ use sqlx::{
 use thiserror::Error;
 use tracing_subscriber::EnvFilter;
 use url::Url;
+use uuid::Uuid;
 
 #[derive(Debug, Error)]
 #[error("configuration error in {key}: {requirement}")]
@@ -19,11 +21,15 @@ type ReadEnv = dyn Fn(&'static str) -> Result<Option<String>, ConfigError>;
 
 pub struct ApiConfig {
     pub listen_addr: SocketAddr,
-    pub database: PgConnectOptions,
-    pub max_connections: u32,
-    pub acquire_timeout: Duration,
+    pub database: DatabaseConfig,
     pub readiness_timeout: Duration,
     pub shutdown_timeout: Duration,
+}
+
+pub struct DatabaseConfig {
+    pub options: PgConnectOptions,
+    pub max_connections: u32,
+    pub acquire_timeout: Duration,
 }
 
 impl ApiConfig {
@@ -32,22 +38,7 @@ impl ApiConfig {
     }
 
     fn load(read: &ReadEnv) -> Result<Self, ConfigError> {
-        let key = "DATABASE_URL";
-        let database = read(key)?
-            .and_then(|value| database_options(&value))
-            .ok_or(ConfigError {
-                key,
-                requirement: "provide a PostgreSQL URL with a host, user, database and supported TLS parameters",
-            })
-            ?;
-
-        let key = "PGHOSTADDR";
-        if read(key)?.is_some_and(|value| !value.is_empty()) {
-            return Err(ConfigError {
-                key,
-                requirement: "unset this variable and put the database host in DATABASE_URL",
-            });
-        }
+        let database = DatabaseConfig::load(read)?;
 
         let key = "API_LISTEN_ADDR";
         let listen_addr = read(key)?
@@ -63,14 +54,6 @@ impl ApiConfig {
         Ok(Self {
             listen_addr,
             database,
-            max_connections: number(read, "DATABASE_MAX_CONNECTIONS", 10, 1, 100)?,
-            acquire_timeout: Duration::from_millis(number(
-                read,
-                "DATABASE_ACQUIRE_TIMEOUT_MS",
-                3_000,
-                100,
-                60_000,
-            )?),
             readiness_timeout: Duration::from_millis(number(
                 read,
                 "API_READINESS_TIMEOUT_MS",
@@ -85,6 +68,83 @@ impl ApiConfig {
                 1,
                 60,
             )?),
+        })
+    }
+}
+
+impl DatabaseConfig {
+    fn load(read: &ReadEnv) -> Result<Self, ConfigError> {
+        let key = "DATABASE_URL";
+        let options = read(key)?.and_then(|value| database_options(&value)).ok_or(ConfigError {
+            key,
+            requirement: "provide a PostgreSQL URL with a host, user, database and supported TLS parameters",
+        })?;
+        let key = "PGHOSTADDR";
+        if read(key)?.is_some_and(|value| !value.is_empty()) {
+            return Err(ConfigError {
+                key,
+                requirement: "unset this variable and put the database host in DATABASE_URL",
+            });
+        }
+        Ok(Self {
+            options,
+            max_connections: number(read, "DATABASE_MAX_CONNECTIONS", 10, 1, 100)?,
+            acquire_timeout: Duration::from_millis(number(
+                read,
+                "DATABASE_ACQUIRE_TIMEOUT_MS",
+                3_000,
+                100,
+                60_000,
+            )?),
+        })
+    }
+}
+
+pub struct WorkerConfig {
+    pub database: DatabaseConfig,
+    pub identity: Uuid,
+    pub poll_interval: Duration,
+    pub lease: Duration,
+    pub retry: RetryPolicy,
+    pub max_attempts: i16,
+    pub concurrency: usize,
+    pub shutdown_timeout: Duration,
+}
+
+impl WorkerConfig {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::load(&read_env)
+    }
+
+    fn load(read: &ReadEnv) -> Result<Self, ConfigError> {
+        let database = DatabaseConfig::load(read)?;
+        let key = "WORKER_ID";
+        let identity = match read(key)? {
+            None => Uuid::new_v4(),
+            Some(value) => Uuid::try_parse(&value)
+                .ok()
+                .filter(|id| value.len() == 36 && !id.is_nil())
+                .ok_or(ConfigError {
+                    key,
+                    requirement: "provide a hyphenated non-nil UUID",
+                })?,
+        };
+        let base = Duration::from_millis(number(read, "WORKER_RETRY_BASE_MS", 500, 25, 60_000)?);
+        let cap =
+            Duration::from_millis(number(read, "WORKER_RETRY_MAX_MS", 30_000, 25, 3_600_000)?);
+        let retry = RetryPolicy::new(base, cap).ok_or(ConfigError {
+            key: "WORKER_RETRY_MAX_MS",
+            requirement: "use a limit at least as large as WORKER_RETRY_BASE_MS",
+        })?;
+        Ok(Self {
+            database,
+            identity,
+            poll_interval: Duration::from_millis(number(read, "WORKER_POLL_MS", 250, 25, 10_000)?),
+            lease: Duration::from_secs(number(read, "WORKER_LEASE_SECS", 20, 2, 300)?),
+            retry,
+            max_attempts: number(read, "WORKER_MAX_ATTEMPTS", 4, 1, 20)?,
+            concurrency: number(read, "WORKER_CONCURRENCY", 2, 1, 16)?,
+            shutdown_timeout: Duration::from_secs(number(read, "WORKER_SHUTDOWN_SECS", 8, 1, 60)?),
         })
     }
 }
@@ -179,15 +239,39 @@ mod tests {
             ApiConfig::load(&|key| Ok((key == "DATABASE_URL").then(|| URL.to_owned()))).unwrap();
 
         assert_eq!(config.listen_addr, "127.0.0.1:8080".parse().unwrap());
-        assert_eq!(config.max_connections, 10);
-        assert_eq!(config.database.get_port(), 5432);
+        assert_eq!(config.database.max_connections, 10);
+        assert_eq!(config.database.options.get_port(), 5432);
         assert!(matches!(
-            config.database.get_ssl_mode(),
+            config.database.options.get_ssl_mode(),
             PgSslMode::VerifyFull
         ));
         assert_eq!(config.readiness_timeout, Duration::from_secs(1));
-        assert_eq!(config.acquire_timeout, Duration::from_secs(3));
+        assert_eq!(config.database.acquire_timeout, Duration::from_secs(3));
         assert_eq!(config.shutdown_timeout, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn validates_worker_identity_retry_and_lease_ranges() {
+        let config =
+            WorkerConfig::load(&|key| Ok((key == "DATABASE_URL").then(|| URL.to_owned()))).unwrap();
+        assert_eq!((config.max_attempts, config.concurrency), (4, 2));
+        assert_eq!(config.lease, Duration::from_secs(20));
+        for (key, value) in [
+            ("WORKER_ID", "private"),
+            ("WORKER_LEASE_SECS", "1"),
+            ("WORKER_CONCURRENCY", "0"),
+            ("WORKER_RETRY_MAX_MS", "25"),
+            ("WORKER_MAX_ATTEMPTS", "21"),
+        ] {
+            let result = WorkerConfig::load(&move |candidate| {
+                Ok(match candidate {
+                    "DATABASE_URL" => Some(URL.into()),
+                    candidate if candidate == key => Some(value.into()),
+                    _ => None,
+                })
+            });
+            assert_eq!(result.err().unwrap().key, key);
+        }
     }
 
     #[test]

@@ -21,3 +21,4 @@ docker compose --profile worker config --quiet
 "${compose[@]}" up --build --detach --wait --wait-timeout 90 db
 cargo test --locked --workspace --all-features -- --ignored
 node scripts/smoke.mjs
+node scripts/phase3-demo.mjs

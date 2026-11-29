@@ -1,6 +1,6 @@
 # Azure Platform Fabric
 
-Azure Platform Fabric is an Internal Developer Platform portfolio project. The local Rust API records workload ownership and versioned declarative intent. PostgreSQL stores the event history and serves a rebuildable read projection. Local development requires no Azure subscription.
+Azure Platform Fabric is an Internal Developer Platform portfolio project. The local Rust API records versioned workload intent. PostgreSQL stores the event history and a transactional outbox. A Rust worker reconciles the intent into inspectable local desired state. Local development requires no Azure subscription.
 
 ## Platform engineering objectives
 
@@ -13,8 +13,9 @@ Azure Platform Fabric is an Internal Developer Platform portfolio project. The l
 | Scope | Implementation and verification |
 | --- | --- |
 | Phase 1 foundation | Implemented and locally verified. The [first hosted GitHub Actions run](https://github.com/kris7011/azure-platform-fabric/actions/runs/46147122032) passed for `bee1d4e`. |
-| Phase 2 declarative intent | Implemented and locally verified on the feature branch. Phase 2 hosted CI is pending. |
-| Phases 3–7 | Planned in the [roadmap](ROADMAP.md). |
+| Phase 2 declarative intent | Merged in [PR #1](https://github.com/kris7011/azure-platform-fabric/pull/1). The [hosted main CI run](https://github.com/kris7011/azure-platform-fabric/actions/runs/46152674134) passed for `4ab053c`. |
+| Phase 3 durable execution | Implemented and locally verified on the feature branch. Hosted CI is pending. |
+| Phases 4–7 | Planned in the [roadmap](ROADMAP.md). |
 
 ### Architecture and stack
 
@@ -29,11 +30,12 @@ flowchart LR
     Queries --> Events
     Events --> Database[("PostgreSQL 17")]
     Projection --> Database
-    Worker["Optional worker process"] --> Runtime["Shared logging and shutdown"]
+    Worker["Rust execution worker"] --> Database
+    Worker --> Runtime["Shared logging and shutdown"]
     API --> Runtime
 ```
 
-The five-crate workspace uses Rust, Axum, Tokio, Serde, SQLx, PostgreSQL 17, and `tracing`. Docker Compose runs the local services. GitHub Actions and Azure DevOps define the build and test jobs. The optional worker exercises process startup and shutdown. Job execution is planned for Phase 3. [Architecture and crate dependencies](docs/architecture.md)
+The five-crate workspace uses Rust, Axum, Tokio, Serde, SQLx, PostgreSQL 17, and `tracing`. Docker Compose runs the local services. GitHub Actions and Azure DevOps use a shared validation script. The worker uses leased PostgreSQL jobs with fenced acknowledgements, durable retries, and inspectable dead letters. [Architecture and crate dependencies](docs/architecture.md)
 
 ## Start locally
 
@@ -45,7 +47,7 @@ Install Docker with Compose and a running Linux container engine. Rust is needed
 if [ ! -e .env ]; then
   (umask 077; printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env)
 fi
-docker compose up --build --wait
+docker compose --profile worker up --build --wait
 curl --fail http://127.0.0.1:8080/health/live
 curl --fail http://127.0.0.1:8080/health/ready
 curl -i -H 'Content-Type: application/json' \
@@ -64,7 +66,7 @@ if (-not (Test-Path -LiteralPath .env)) {
     $password = [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
     Set-Content -LiteralPath .env -Value "POSTGRES_PASSWORD=$password" -Encoding ascii
 }
-docker compose up --build --wait
+docker compose --profile worker up --build --wait
 Invoke-RestMethod http://127.0.0.1:8080/health/live
 Invoke-RestMethod http://127.0.0.1:8080/health/ready
 Invoke-RestMethod -Method Post -ContentType application/json `
@@ -73,7 +75,7 @@ Invoke-RestMethod -Method Post -ContentType application/json `
 Invoke-RestMethod http://127.0.0.1:8080/v1/workloads/payments
 ```
 
-Use `docker compose logs -f api` to see request IDs, route templates, response statuses and durations. To run the worker process, use `docker compose --profile worker up --build --wait`. The worker logs startup and waits for a shutdown signal.
+Use `docker compose logs -f api worker` to trace request and execution correlation IDs. The worker profile starts processing after the API applies migrations and becomes healthy. Without that profile, the API can still accept manifests and outbox messages wait for a worker.
 
 If the Docker engine has limited memory, build with one compiler job using `docker compose --profile worker build --build-arg CARGO_BUILD_JOBS=1`, then start the stack with `docker compose --profile worker up --wait`.
 
@@ -89,6 +91,16 @@ node scripts/phase2-demo.mjs
 
 The [manifest schema, HTTP reference and Bash and PowerShell walkthroughs](docs/declarative-intent.md) also show each request separately. When upgrading a Phase 1 database, stop the old API and back up PostgreSQL before starting Phase 2. The [migration and recovery procedure](docs/declarative-intent.md#upgrade-and-recovery) describes the cutover.
 
+## Try durable execution
+
+Run the demo from the repository root with Node.js 22 or later and Docker. It creates a disposable Compose stack and demonstrates accepted intent, job dispatch, a local result, command retry, transient failure, worker interruption, and dead-letter inspection and recovery.
+
+```console
+node scripts/phase3-demo.mjs
+```
+
+On your own stack, submit one of the Phase 2 manifests and read `/v1/workloads/{name}/execution`. `succeeded` means this worker committed a local desired-state result. [Execution semantics and configuration](docs/durable-execution.md) · [Worker recovery](docs/runbooks/worker-recovery.md) · [Dead-letter recovery](docs/runbooks/dead-letter-recovery.md)
+
 ## HTTP API
 
 | Method and path | Success | Behavior |
@@ -101,6 +113,11 @@ The [manifest schema, HTTP reference and Bash and PowerShell walkthroughs](docs/
 | GET `/v1/workloads/{name}/manifest` | `200` | Returns the canonical manifest and stream version as JSON. |
 | PUT `/v1/workloads/{name}/manifest` | `200` | Attaches or replaces a manifest with a command ID and expected stream version. |
 | GET `/v1/workloads/{name}/events` | `200` | Returns an ordered, bounded history page. |
+| GET `/v1/workloads/{name}/execution` | `200` | Returns the latest intent's execution state and current local desired state. |
+| GET `/v1/workloads/{name}/jobs` | `200` | Lists jobs for the workload in stream-version order. |
+| GET `/v1/jobs/{id}` | `200` | Returns state, lease, retry budget, and a sanitized result. |
+| GET `/v1/jobs/{id}/attempts` | `200` | Lists the job's durable attempts in generation order. |
+| GET `/v1/jobs/dead-letter` | `200` | Lists currently dead-lettered jobs in UUID order. |
 
 A name or owner must be 1–63 characters, with lowercase ASCII letters or digits and single hyphens between segments. The owner is a team identifier for catalog metadata. JSON and YAML writes each have a 4 KiB request limit. API errors use the envelope below. Malformed input or unexpected fields return `400`, invalid slugs return `422`, unsupported content types return `415`, and oversized bodies return `413`. [Phase 2 request headers, response schemas and error codes](docs/declarative-intent.md#http-contract)
 
@@ -129,7 +146,7 @@ The API reads process environment variables. Compose reads `.env` for interpolat
 
 | API or worker variable | Default | Accepted values |
 | --- | --- | --- |
-| `DATABASE_URL` | Required for API | PostgreSQL URL with an explicit host, username and database. The port defaults to 5432. Optional parameters are `sslmode`, `sslrootcert`, `sslcert` and `sslkey`. The default TLS mode is `verify-full`. |
+| `DATABASE_URL` | Required for API and worker | PostgreSQL URL with an explicit host, username and database. The port defaults to 5432. Optional parameters are `sslmode`, `sslrootcert`, `sslcert` and `sslkey`. The default TLS mode is `verify-full`. |
 | `API_LISTEN_ADDR` | `127.0.0.1:8080` | An IPv4 or bracketed IPv6 socket address with a nonzero port |
 | `DATABASE_MAX_CONNECTIONS` | `10` | 1–100 |
 | `DATABASE_ACQUIRE_TIMEOUT_MS` | `3000` | 100–60000 ms |
@@ -138,6 +155,8 @@ The API reads process environment variables. Compose reads `.env` for interpolat
 | `RUST_LOG` | `info` | A tracing filter such as `info,platform_api=debug`. Also used by the worker. |
 
 Compose binds the published API port to host loopback and keeps PostgreSQL on the container network. The application rejects `PGHOSTADDR` because SQLx can otherwise use it to override the URL host. Startup connects to PostgreSQL and applies the embedded migrations before binding HTTP. On shutdown, the API cancels in-progress startup or drains active requests and closes the pool within its configured deadline.
+
+Run `cargo run --locked -p platform-worker` in a separate shell with the same local `DATABASE_URL` after the API is ready. See the [worker environment variables](docs/durable-execution.md#worker-configuration) for lease, retry, concurrency, and shutdown limits.
 
 ## Native development and validation
 
@@ -180,9 +199,9 @@ Run the [Compose smoke test](scripts/smoke.mjs) with Node.js 22 or later and a r
 node scripts/smoke.mjs
 ```
 
-The local Phase 2 review passed 18 database-free tests and seven opt-in PostgreSQL tests with zero failures. The Compose smoke run passed the declarative demo, the database-outage recovery check, shutdown during a migration lock, in-flight request draining, and log redaction.
+Phase 3 local validation passed 22 database-free tests and 13 opt-in PostgreSQL tests, including all 25 Phase 1 and 2 tests. The shared CI script and the standalone Phase 2 demo passed. The containerized checks covered worker recovery after a database outage, an interrupted job, graceful shutdown with work in flight, concurrent workers, retries, and dead-letter requeue.
 
-GitHub Actions and Azure Pipelines use the same [validation script](scripts/ci.sh) and run on pushes to `main` or `master`. The script starts a disposable Compose database, runs the opt-in PostgreSQL tests, then runs the smoke test. See `azure-pipelines.yml` for the Microsoft-hosted Ubuntu job. For Azure Repos, configure PR validation through the target branch's build validation policy.
+GitHub Actions and Azure Pipelines use the same [validation script](scripts/ci.sh) and run on pushes to `main` or `master`. The script starts a disposable Compose database, runs the opt-in PostgreSQL tests, then runs the smoke test and Phase 3 fault demo in separate disposable stacks. See `azure-pipelines.yml` for the Microsoft-hosted Ubuntu job. For Azure Repos, configure PR validation through the target branch's build validation policy.
 
 ## Security limitations
 
@@ -196,6 +215,7 @@ The seven-phase roadmap covers declarative intent, durable execution, Azure land
 
 - [Architecture and Mermaid diagrams](docs/architecture.md)
 - [Declarative intent API, walkthrough and recovery](docs/declarative-intent.md)
+- [Durable execution API, worker settings and failure semantics](docs/durable-execution.md)
 - [Architecture decision records](docs/adr/)
 - [Security boundaries](docs/security.md)
 - [Rust for C# and .NET developers](docs/rust-for-dotnet.md)

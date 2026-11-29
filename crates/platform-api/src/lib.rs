@@ -1,5 +1,6 @@
 mod correlation;
 mod error;
+mod execution;
 mod intent;
 mod manifest;
 
@@ -47,6 +48,11 @@ pub fn app(database: Postgres, readiness_timeout: Duration) -> Router {
             get(intent::get_manifest).put(intent::update),
         )
         .route("/v1/workloads/{name}/events", get(intent::history))
+        .route("/v1/workloads/{name}/execution", get(execution::status))
+        .route("/v1/workloads/{name}/jobs", get(execution::workload_jobs))
+        .route("/v1/jobs/dead-letter", get(execution::dead_letters))
+        .route("/v1/jobs/{id}", get(execution::job))
+        .route("/v1/jobs/{id}/attempts", get(execution::attempts))
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(4 * 1024))

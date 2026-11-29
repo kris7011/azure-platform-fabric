@@ -35,7 +35,7 @@ async fn main() -> ExitCode {
 
 async fn rebuild_projection() -> Result<(), Box<dyn Error>> {
     let config = ApiConfig::from_env()?;
-    let database = Postgres::connect(&config)
+    let database = Postgres::connect(&config.database)
         .await
         .map_err(|_| "PostgreSQL connection failed")?;
     let result = database.rebuild_projection().await;
@@ -59,7 +59,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let config = ApiConfig::from_env()?;
     let mut shutdown = ShutdownSignal::register()?;
     let startup = async {
-        let database = Postgres::connect(&config)
+        let database = Postgres::connect(&config.database)
             .await
             .map_err(|_| "PostgreSQL connection failed")?;
         database

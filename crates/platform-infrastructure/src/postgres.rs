@@ -1,10 +1,12 @@
 use sqlx::{ConnectOptions, PgPool, migrate::Migrator, postgres::PgPoolOptions};
 
-use crate::config::ApiConfig;
+use crate::config::DatabaseConfig;
 
 pub static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
 
 mod events;
+mod execution;
+mod execution_queries;
 pub use events::PostgresCommand;
 
 #[derive(Clone)]
@@ -17,11 +19,11 @@ impl Postgres {
         Self { pool }
     }
 
-    pub async fn connect(config: &ApiConfig) -> Result<Self, sqlx::Error> {
+    pub async fn connect(config: &DatabaseConfig) -> Result<Self, sqlx::Error> {
         let pool = PgPoolOptions::new()
             .max_connections(config.max_connections)
             .acquire_timeout(config.acquire_timeout)
-            .connect_with(config.database.clone().disable_statement_logging())
+            .connect_with(config.options.clone().disable_statement_logging())
             .await?;
         Ok(Self::new(pool))
     }
