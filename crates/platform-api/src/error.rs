@@ -45,6 +45,18 @@ pub enum ErrorKind {
     AzureApprovalExpired,
     AzureApprovalReplayed,
     AzurePlanningDisabled,
+    InvalidGovernanceRequest,
+    InvalidGovernancePage,
+    GovernanceDisabled,
+    GovernanceRequired,
+    GovernanceBlocked,
+    PolicyChanged,
+    PolicyEvaluationExpired,
+    PolicyRuleNotExemptable,
+    PolicyExceptionExists,
+    PolicyExceptionDecided,
+    PolicyExceptionInactive,
+    EvidenceIntegrity,
     Internal,
 }
 
@@ -277,6 +289,66 @@ impl IntoResponse for ApiError {
                 StatusCode::SERVICE_UNAVAILABLE,
                 "azure_planning_disabled",
                 "Offline Azure planning is not configured.",
+            ),
+            InvalidGovernanceRequest => (
+                StatusCode::BAD_REQUEST,
+                "invalid_governance_request",
+                "Check the governance request schema and identifiers.",
+            ),
+            InvalidGovernancePage => (
+                StatusCode::BAD_REQUEST,
+                "invalid_governance_page",
+                "Use after of zero or greater, limit from 1 to 50 and, for costs, billing_period as YYYY-MM.",
+            ),
+            GovernanceDisabled => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "governance_disabled",
+                "Policy governance is not configured and activated.",
+            ),
+            GovernanceRequired => (
+                StatusCode::CONFLICT,
+                "governance_required",
+                "Current governance evidence is required for this operation.",
+            ),
+            GovernanceBlocked => (
+                StatusCode::CONFLICT,
+                "governance_blocked",
+                "A mandatory policy rule is violated or cannot be determined.",
+            ),
+            PolicyChanged => (
+                StatusCode::CONFLICT,
+                "policy_changed",
+                "The active policy or its findings differ from the supplied evidence.",
+            ),
+            PolicyEvaluationExpired => (
+                StatusCode::CONFLICT,
+                "policy_evaluation_expired",
+                "The policy evaluation is too old. Evaluate the plan again.",
+            ),
+            PolicyRuleNotExemptable => (
+                StatusCode::CONFLICT,
+                "policy_rule_not_exemptable",
+                "This rule cannot be exempted.",
+            ),
+            PolicyExceptionExists => (
+                StatusCode::CONFLICT,
+                "policy_exception_exists",
+                "An open exception already covers this finding.",
+            ),
+            PolicyExceptionDecided => (
+                StatusCode::CONFLICT,
+                "policy_exception_decided",
+                "The exception has already been decided.",
+            ),
+            PolicyExceptionInactive => (
+                StatusCode::CONFLICT,
+                "policy_exception_inactive",
+                "A required exception is expired, revoked or not approved.",
+            ),
+            EvidenceIntegrity => (
+                StatusCode::CONFLICT,
+                "evidence_integrity_failure",
+                "Stored evidence does not match its recorded digest.",
             ),
             Internal => (
                 StatusCode::INTERNAL_SERVER_ERROR,

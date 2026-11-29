@@ -15,8 +15,9 @@ Azure Platform Fabric is an Internal Developer Platform portfolio project. The l
 | Phase 1 foundation | Implemented and locally verified. The [first hosted GitHub Actions run](https://github.com/kris7011/azure-platform-fabric/actions/runs/46147122032) passed for `bee1d4e`. |
 | Phase 2 declarative intent | Merged in [PR #1](https://github.com/kris7011/azure-platform-fabric/pull/1). The [hosted main CI run](https://github.com/kris7011/azure-platform-fabric/actions/runs/46152674134) passed for `4ab053c`. |
 | Phase 3 durable execution | Merged in [PR #2](https://github.com/kris7011/azure-platform-fabric/pull/2). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46246334977) and [hosted main CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46246919199) passed. The latter verified `83019d2`. |
-| Phase 4 Azure landing zones | Locally verified Bicep landing zones, offline Azure plans and operation-bound approvals, with Entra-format token validation exercised with local identities. Live Azure execution is disabled. |
-| Phases 5–7 | Planned in the [roadmap](ROADMAP.md). |
+| Phase 4 Azure landing zones | Merged in [PR #3](https://github.com/kris7011/azure-platform-fabric/pull/3). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46256051443) and [hosted main CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46256855825) passed. The latter verified `410e09b`. Bicep landing zones, offline plans and operation-bound approvals with Entra-format tokens. Live Azure execution is disabled. |
+| Phase 5 governance and FinOps | Locally verified policy evaluation, exceptions, governance-bound approvals, audit evidence, candidate ISO/IEC 27001 mapping, exact cost allocation and budgets. Policy results are offline and cost data is synthetic. |
+| Phases 6–7 | Planned in the [roadmap](ROADMAP.md). |
 
 ### Architecture and stack
 
@@ -108,6 +109,20 @@ Run `node scripts/phase4-demo.mjs` with Docker and Node.js 22 or newer. The demo
 
 [Landing zone architecture and Bicep inventory](docs/azure-landing-zones.md) · [Identity and permissions](docs/azure-identity.md) · [Planning and approval API](docs/azure-planning.md) · [Future sandbox runbook](docs/runbooks/azure-sandbox.md)
 
+## Try governance and FinOps
+
+Run `node scripts/phase5-demo.mjs` with Docker and Node.js 22 or newer. In a disposable stack it evaluates a plan, blocks a violating artifact, reviews an exception, gates an approval, imports and allocates synthetic costs, evaluates budgets and verifies an evidence export. Each of its 18 steps asserts its result.
+
+[Azure Policy as code](docs/azure-policy.md) · [Local evaluation](docs/local-governance.md) · [Exceptions](docs/policy-exceptions.md) · [Approval gate](docs/governance-approvals.md) · [Audit evidence](docs/audit-evidence.md) · [ISO/IEC 27001 mapping](docs/iso27001-evidence.md) · [FinOps](docs/finops.md) · [Budgets](docs/budgets.md)
+
+| Local command | Purpose |
+| --- | --- |
+| `platform-api import-costs DATASET` | Import a synthetic dataset. Needs `AZURE_PLAN_TARGETS`. |
+| `platform-api allocate-costs YYYY-MM POLICY` | Allocate one billing month |
+| `platform-api evaluate-budgets BUDGETS` | Evaluate and store budget thresholds |
+| `platform-api export-evidence (--all \| WORKLOAD) [THROUGH]` | Write a reproducible evidence export |
+| `platform-api control-report` | Write the candidate control report |
+
 ## HTTP API
 
 | Method and path | Success | Behavior |
@@ -125,6 +140,8 @@ Run `node scripts/phase4-demo.mjs` with Docker and Node.js 22 or newer. The demo
 | GET `/v1/jobs/{id}` | `200` | Returns state, lease, retry budget, and a sanitized result. |
 | GET `/v1/jobs/{id}/attempts` | `200` | Lists the job's durable attempts in generation order. |
 | GET `/v1/jobs/dead-letter` | `200` | Lists currently dead-lettered jobs in UUID order. |
+
+Planning, governance, evidence and cost routes need an authenticated principal and are described in their own documents. Trusted-local mode has no access to them.
 
 A name or owner must be 1–63 characters, with lowercase ASCII letters or digits and single hyphens between segments. The owner is a team identifier for catalog metadata. JSON and YAML writes each have a 4 KiB request limit. API errors use the envelope below. Malformed input or unexpected fields return `400`, invalid slugs return `422`, unsupported content types return `415`, and oversized bodies return `413`. [Phase 2 request headers, response schemas and error codes](docs/declarative-intent.md#http-contract)
 
@@ -158,6 +175,8 @@ The API reads process environment variables. Compose reads `.env` for interpolat
 | `API_AUTH_MODE` | Required for native HTTP serving; Compose sets `trusted-local` | `trusted-local` for local demos or `entra` for bearer validation |
 | `API_AUTH_CONFIG` | Required in `entra` mode | Operator-owned identity configuration containing trusted public keys and team permissions |
 | `AZURE_PLAN_TARGETS`, `AZURE_PLAN_TEMPLATE` | Both unset by default | Operator-owned target registry and compiled workload template for offline planning |
+| `GOVERNANCE_MODE` | Required when planning is configured | `enforced`, or `legacy-ungoverned` for Phase 4 regression |
+| `GOVERNANCE_POLICY` | Required with `enforced` | Operator-owned versioned policy bundle |
 | `DATABASE_MAX_CONNECTIONS` | `10` | 1–100 |
 | `DATABASE_ACQUIRE_TIMEOUT_MS` | `3000` | 100–60000 ms |
 | `API_READINESS_TIMEOUT_MS` | `1000` | 50–10000 ms |
@@ -215,15 +234,17 @@ Phase 3 local validation passed 22 database-free tests and 13 opt-in PostgreSQL 
 
 Phase 4 local validation passed 31 database-free tests and 17 opt-in PostgreSQL tests, including all 35 baseline tests. The shared CI script and standalone Phase 2 demo passed. Bicep 0.47.16 linted and compiled 14 templates and built 12 parameter sets. The authenticated Phase 4 demo verified artifact digests and single-use approval through the containerized API and worker.
 
-GitHub Actions and Azure Pipelines use the same [validation script](scripts/ci.sh) and run on pushes to `main` or `master`. The script runs the opt-in suites against disposable PostgreSQL, then runs smoke, durable execution and Phase 4 fixture demos in separate Compose stacks. The Phase 4 demo runs Bicep compile and lint checks. See `azure-pipelines.yml` for the Microsoft-hosted Ubuntu job. For Azure Repos, configure PR validation through the target branch's build validation policy.
+Phase 5 local validation passed 64 database-free tests and 36 opt-in PostgreSQL tests, including all 48 baseline tests. Bicep 0.47.16 linted and compiled 19 templates and built 16 parameter sets. Hosted Phase 5 CI has not run yet.
+
+GitHub Actions and Azure Pipelines use the same [validation script](scripts/ci.sh) and run on pushes to `main` or `master`. The script runs the opt-in suites against disposable PostgreSQL, then runs smoke and the Phase 3, 4 and 5 demos in separate Compose stacks. The Phase 4 and 5 demos run Bicep compile, lint and policy traceability checks. See `azure-pipelines.yml` for the Microsoft-hosted Ubuntu job. For Azure Repos, configure PR validation through the target branch's build validation policy.
 
 ## Security limitations
 
-Use synthetic workload metadata. Host HTTP is loopback-only by default. PostgreSQL is private to the Compose network unless the optional loopback overlay is enabled. The API accepts local requests without authentication or authorization. Local HTTP and Compose database traffic use plaintext. Microsoft Entra authentication, scoped authorization, and approved cloud execution are planned. [Security boundaries](docs/security.md) · [Container advisory review](docs/container-security.md)
+Use synthetic workload metadata. Host HTTP is loopback-only by default. PostgreSQL is private to the Compose network unless the optional loopback overlay is enabled. In trusted-local mode the API accepts catalog and execution requests without authentication. Local HTTP and Compose database traffic use plaintext. Entra mode validates signed tokens against configured keys and is verified with local identities only. Approved cloud execution is planned. [Security boundaries](docs/security.md) · [Container advisory review](docs/container-security.md)
 
 ## Roadmap and portfolio evidence
 
-The seven-phase roadmap covers declarative intent, durable execution, Azure landing zones, governance and cost, observability, and developer experience. The competency matrix links each implemented skill to source or test evidence and identifies the planned artifacts for the remaining phases. [Roadmap](ROADMAP.md) · [Competency-to-evidence matrix](docs/competency-matrix.md)
+The [project walkthrough](docs/PROJECT_WALKTHROUGH.md) explains the system and its decisions. The seven-phase roadmap covers declarative intent, durable execution, Azure landing zones, governance and cost, observability, and developer experience. The competency matrix links each implemented skill to source or test evidence and identifies the planned artifacts for the remaining phases. [Roadmap](ROADMAP.md) · [Competency-to-evidence matrix](docs/competency-matrix.md)
 
 ## Project documentation
 
@@ -231,6 +252,9 @@ The seven-phase roadmap covers declarative intent, durable execution, Azure land
 - [Declarative intent API, walkthrough and recovery](docs/declarative-intent.md)
 - [Durable execution API, worker settings and failure semantics](docs/durable-execution.md)
 - [Architecture decision records](docs/adr/)
+- [Governance-aware approvals](docs/governance-approvals.md) and [audit evidence](docs/audit-evidence.md)
+- [FinOps model](docs/finops.md) and [budgets](docs/budgets.md)
+- [Project walkthrough](docs/PROJECT_WALKTHROUGH.md)
 - [Security boundaries](docs/security.md)
 - [Rust for C# and .NET developers](docs/rust-for-dotnet.md)
 - [Roadmap and phase exit criteria](ROADMAP.md)

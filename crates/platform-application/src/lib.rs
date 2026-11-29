@@ -1,6 +1,10 @@
 pub mod access;
 mod commands;
+pub mod compliance;
+pub mod evidence;
 pub mod execution;
+pub mod finops;
+pub mod governance;
 pub mod planning;
 mod queries;
 

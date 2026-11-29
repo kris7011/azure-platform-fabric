@@ -23,3 +23,4 @@ cargo test --locked --workspace --all-features -- --ignored
 node scripts/smoke.mjs
 node scripts/phase3-demo.mjs
 node scripts/phase4-demo.mjs
+node scripts/phase5-demo.mjs

@@ -1,0 +1,21 @@
+{
+  "schema": "platform.fabric/policy-bundle/v1",
+  "name": "fabric-baseline",
+  "version": 1,
+  "allowed_locations": ["northeurope", "westeurope"],
+  "max_evaluation_age_seconds": 3600,
+  "max_exception_seconds": 2592000,
+  "rules": [
+    { "id": "artifact-structure", "version": "1.0.0", "effect": "deny", "azure_reference": null },
+    { "id": "allowed-locations", "version": "1.0.0", "effect": "deny", "azure_reference": "allowed-locations" },
+    { "id": "require-owner-tag", "version": "1.0.0", "effect": "deny", "azure_reference": "require-owner-tag" },
+    { "id": "require-environment-tag", "version": "1.0.0", "effect": "deny", "azure_reference": "require-environment-tag" },
+    { "id": "require-cost-allocation-tag", "version": "1.0.0", "effect": "deny", "azure_reference": "require-cost-allocation-tag" },
+    { "id": "storage-public-network-access", "version": "1.0.0", "effect": "deny", "azure_reference": "storage-public-network-access" },
+    { "id": "storage-anonymous-blob-access", "version": "1.0.0", "effect": "deny", "azure_reference": "storage-anonymous-blob-access" },
+    { "id": "storage-shared-key-access", "version": "1.0.0", "effect": "deny", "azure_reference": "storage-shared-key-access" },
+    { "id": "storage-network-default-deny", "version": "1.0.0", "effect": "deny", "azure_reference": "storage-network-default-deny" },
+    { "id": "storage-secure-transport", "version": "1.0.0", "effect": "deny", "azure_reference": "storage-secure-transport" },
+    { "id": "storage-private-endpoint", "version": "1.0.0", "effect": "audit", "azure_reference": "storage-private-endpoint" }
+  ]
+}

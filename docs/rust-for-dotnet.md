@@ -41,3 +41,24 @@ Follow the worker's poll, heartbeat and shutdown paths, then read how the adapte
 | Bicep tooling runs outside the API. An Azure provider adapter would own Azure credential exchange, calls and reconciliation. | Use an explicit control-plane client behind an application interface. SQL transaction atomicity covers local evidence only. |
 
 Start with [the Axum middleware](../crates/platform-api/src/auth.rs), then follow [artifact construction](../crates/platform-application/src/planning/artifact.rs) and the [approval transaction](../crates/platform-infrastructure/src/postgres/planning.rs). The [fixture tests](../crates/platform-api/tests/phase4_auth.rs) and [PostgreSQL concurrency tests](../crates/platform-api/tests/postgres/planning.rs) exercise each layer.
+
+## Governance, evidence and money
+
+| Rust in Phase 5 | Corresponding .NET design |
+| --- | --- |
+| `Outcome`, `Rule` and `ExceptionStatus` are closed enums. `Rule::exemptable` matches every variant, so a new rule does not compile until someone decides whether it can be waived. | A closed record hierarchy with a `switch` expression. C# reports a missing enum case as a warning at most. |
+| `Amount(i64)` has a private field. Values come from `FromStr`, checked arithmetic or `from_micros`, and there is no conversion from `f64`. | A `readonly record struct` around `long` or `decimal` with a parsing factory. `decimal` is exact too, but its scale must be validated separately. |
+| `split` computes shares in `i128`, then hands out the remaining units in a fixed order. The test asserts the parts and their sum, including `i64::MAX`. | `Int128` or `BigInteger` for intermediate values and an explicit remainder rule. `Math.Round` on each share would lose units. |
+| `checked_add` returns `Result`, and `try_fold` stops at the first overflow. | `checked` arithmetic throws `OverflowException`. |
+| `BTreeMap` iterates in key order. Digests and allocation depend on it. | `SortedDictionary` or an explicit `OrderBy`. `Dictionary` has no order contract. |
+| `ExceptionLifecycle::permits(decision, now)` is a pure function. The service passes database time. | A domain method taking a `DateTimeOffset`. Reading `TimeProvider` inside it would use the application clock. |
+| `#[serde(deny_unknown_fields)]` and string amounts define the import contract. An absent optional field is skipped when serializing, which keeps `azure-plan/v1` digests stable. | `JsonUnmappedMemberHandling.Disallow`, string properties for money and `JsonIgnoreCondition.WhenWritingNull`. |
+| `PlanError` and `FinOpsFailure` are enums mapped once to HTTP codes or CLI text. | A result type with a closed error union and one mapper, instead of exceptions for expected outcomes. |
+| `GovernanceTransaction` extends `PlanningTransaction`. A use case borrows `&mut tx` for every read and write, and `commit(self)` consumes it. | One `DbContext` transaction passed through the use case. The compiler does not prevent use after commit there. |
+| `Evidence::seal` is the only constructor of a new record and derives the source class from `EvidenceKind`. | A factory with an internal constructor. A public setter would let callers choose the class. |
+| `Caller<'a>` borrows the verified principal and adds the correlation ID. It is `Copy` and cannot outlive the request. | A scoped `ICurrentUser` service. Passing it explicitly keeps application methods testable without a container. |
+| Parsers return `Node::Unresolved` instead of an error. Rules match on it explicitly, so an unknown value cannot fall through to compliant. | A discriminated result with an explicit unknown case. A nullable value often collapses unknown and missing. |
+
+Read [the domain rules](../crates/platform-domain/src/governance.rs) and [money](../crates/platform-domain/src/finops.rs) first. Follow `Planning::approve` in [planning.rs](../crates/platform-application/src/planning.rs) into `Governor::clear` in [governance.rs](../crates/platform-application/src/governance.rs), and then the conditional update in the [PostgreSQL adapter](../crates/platform-infrastructure/src/postgres/planning.rs). The [transaction tests](../crates/platform-api/tests/postgres/governance.rs) show the race between a revocation and a consumption.
+
+The advisory locks correspond to `sp_getapplock` with transaction ownership in SQL Server. Entity Framework's optimistic concurrency tokens protect a single row. Here several tables must agree, so a lock per workload orders the decisions.

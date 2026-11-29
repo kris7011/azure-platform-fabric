@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use platform_domain::{
     Environment, Slug,
     azure::{Cidr, InvalidNetwork, storage_name_valid, validate_subnets},
+    finops::CostAllocationId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -11,7 +12,10 @@ use uuid::Uuid;
 
 use super::{PlanError, Source};
 
-const CONTRACT: &str = "platform.fabric/azure-plan/v1";
+/// Phase 4 contract: five parameters and no cost allocation tag.
+const CONTRACT_V1: &str = "platform.fabric/azure-plan/v1";
+/// Adds the `costAllocation` parameter and content field.
+const CONTRACT_V2: &str = "platform.fabric/azure-plan/v2";
 
 pub fn sha256(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
@@ -97,6 +101,23 @@ impl Targets {
         Ok(())
     }
 
+    pub fn tenant_id(&self) -> Uuid {
+        self.tenant_id
+    }
+
+    /// The landing zone environment that owns a subscription. The hub is shared.
+    pub fn environment_of(&self, subscription: Uuid) -> Option<&'static str> {
+        [
+            ("shared", &self.hub),
+            ("development", &self.development),
+            ("production", &self.production),
+            ("sandbox", &self.sandbox),
+        ]
+        .into_iter()
+        .find(|(_, target)| target.subscription_id == subscription)
+        .map(|(name, _)| name)
+    }
+
     fn deployment(&self, environment: Environment) -> (&'static str, &Target) {
         match environment {
             Environment::Development => ("development", &self.development),
@@ -108,7 +129,9 @@ impl Targets {
 
 pub struct Planner {
     targets: Targets,
+    template: Value,
     template_digest: String,
+    cost_allocation: bool,
 }
 
 impl Planner {
@@ -116,13 +139,18 @@ impl Planner {
         targets.validate()?;
         let compiled: Value =
             serde_json::from_slice(template).map_err(|_| PlanError::Configuration)?;
-        let expected = [
+        // The template's declared parameters select the plan contract it is sealed under.
+        let cost_allocation = compiled["parameters"].get("costAllocation").is_some();
+        let mut expected = vec![
             ("environment", "string"),
             ("location", "string"),
             ("owner", "string"),
             ("storageAccountName", "string"),
             ("workload", "string"),
         ];
+        if cost_allocation {
+            expected.push(("costAllocation", "string"));
+        }
         let compatible = compiled["parameters"]
             .as_object()
             .is_some_and(|parameters| {
@@ -140,8 +168,14 @@ impl Planner {
         }
         Ok(Self {
             targets,
+            template: compiled,
             template_digest: sha256(template),
+            cost_allocation,
         })
+    }
+
+    pub(crate) fn template(&self) -> &Value {
+        &self.template
     }
 
     pub(super) fn artifacts(&self, source: &Source) -> Result<(Content, String), PlanError> {
@@ -169,13 +203,19 @@ impl Planner {
             "/subscriptions/{}/resourceGroups/{group}",
             target.subscription_id
         );
-        let parameters = BTreeMap::from([
+        let cost_allocation = self
+            .cost_allocation
+            .then(|| CostAllocationId::new(owner, workload).to_string());
+        let mut parameters = BTreeMap::from([
             ("environment", json!({"value": target_environment})),
             ("location", json!({"value": target.region})),
             ("owner", json!({"value": owner.as_str()})),
             ("storageAccountName", json!({"value": storage})),
             ("workload", json!({"value": workload.as_str()})),
         ]);
+        if let Some(id) = &cost_allocation {
+            parameters.insert("costAllocation", json!({"value": id}));
+        }
         let parameters_json = serde_json::to_string(&json!({
             "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
             "contentVersion": "1.0.0.0",
@@ -183,7 +223,11 @@ impl Planner {
         })).map_err(PlanError::storage)?;
 
         let content = Content {
-            contract: CONTRACT.into(),
+            contract: if cost_allocation.is_some() {
+                CONTRACT_V2.into()
+            } else {
+                CONTRACT_V1.into()
+            },
             workload: workload.to_string(),
             owner: owner.to_string(),
             workload_environment: environment.as_str().into(),
@@ -198,6 +242,7 @@ impl Planner {
             network: target.network.clone(),
             template_digest: self.template_digest.clone(),
             parameter_digest: sha256(parameters_json.as_bytes()),
+            cost_allocation,
         };
         Ok((content, parameters_json))
     }
@@ -227,6 +272,9 @@ pub struct Content {
     pub network: Network,
     pub template_digest: String,
     pub parameter_digest: String,
+    /// Absent on v1 plans. Skipping it keeps their serialized bytes and digests unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_allocation: Option<String>,
 }
 
 impl Content {
@@ -268,6 +316,17 @@ impl Plan {
             requested_by,
             plan_digest,
             parameters_json,
+        })
+    }
+
+    pub fn evidence_content(&self) -> Value {
+        json!({
+            "plan_id": self.id, "plan_digest": self.plan_digest, "contract": self.content.contract,
+            "event_id": self.content.event_id, "receipt_job_id": self.content.receipt_job_id,
+            "deployment_scope": self.content.deployment_scope,
+            "template_digest": self.content.template_digest,
+            "parameter_digest": self.content.parameter_digest,
+            "requested_by": self.requested_by,
         })
     }
 

@@ -26,7 +26,7 @@ Set `AZURE_PLAN_TARGETS` to an operator-owned JSON file matching [targets.exampl
 
 The registry uses West Europe and North Europe and enforces distinct non-nil subscription UUIDs and non-overlapping private IPv4 ranges. The workload and private endpoint subnets must fit inside their VNet and be disjoint. Set the corresponding network parameters in reviewed bootstrap artifacts. Azure network configuration remains a declared assumption in the workload plan. The API never takes routes, template names or target substitutions from an HTTP caller.
 
-The service locks the workload stream and matches the requested revision to the head event and its successful, applied receipt. Legacy registrations and events without receipts are ineligible. The plan records the workload, owner, both environment names, stream version, event ID, receipt job ID, tenant and subscription, resource group scope, region, declared network, digests, author and creation time. It creates Azure-compliant names deterministically using tenant, subscription, environment and workload. Bicep adds environment, workload and owner tags. Pre-create the group at the exact plan scope through the separately scoped resource group template.
+The service locks the workload stream and matches the requested revision to the head event and its successful, applied receipt. Legacy registrations and events without receipts are ineligible. The plan records the workload, owner, both environment names, stream version, event ID, receipt job ID, tenant and subscription, resource group scope, region, declared network, digests, author and creation time. It creates Azure-compliant names deterministically using tenant, subscription, environment and workload. Bicep adds environment, workload, owner and `costAllocation` tags. The cost identifier is derived as `team--workload` from recorded ownership, and the manifest contract is unchanged. A template that declares the `costAllocation` parameter produces `azure-plan/v2`. The Phase 4 template without it still produces `azure-plan/v1` with the original bytes and digests. Pre-create the group at the exact plan scope through the separately scoped resource group template.
 
 ### Digests
 
@@ -47,6 +47,8 @@ Routes stay under `/v1/workloads/{name}/azure-plans`. Requests use JSON and the 
 | `POST /{plan_id}/approvals/{approval_id}/validate` | Operator with team access | `200` and `validated_offline`; consumes the approval |
 
 Issuance takes `{"ttl_seconds":120,"check":{"operation":"what_if","binding":{...}}}`. Validation takes the `check` object alone. Copy `stream_version`, `tenant_id`, `subscription_id`, `deployment_scope`, `template_digest` and `parameter_digest` from plan content and `plan_digest` from the plan envelope into `binding`. Check your own artifact bytes before submitting. Use `what_if` or `apply` for the operation. Expiry is limited to 1–3600 seconds. Error envelopes preserve correlation IDs. Unauthenticated requests receive `401` and disallowed actors receive `403`. Missing evidence returns `404`. Stale streams, changed bindings, wrong operations, expiry and replay return distinct `409` codes.
+
+With an activated policy, issuance also takes `evaluation_id`, and both operations revalidate governance evidence. [Governance-aware approvals](governance-approvals.md)
 
 ## Approval lifecycle
 

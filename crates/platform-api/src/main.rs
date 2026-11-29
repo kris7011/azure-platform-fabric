@@ -18,11 +18,14 @@ async fn main() -> ExitCode {
     };
     init_logging(filter);
 
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let args: Vec<_> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
     let result = match args.as_slice() {
         [] => run().await,
         [command] if command == "rebuild-projection" => rebuild_projection().await,
-        _ => Err("Usage: platform-api [rebuild-projection]".into()),
+        _ => admin(&args).await,
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -30,6 +33,13 @@ async fn main() -> ExitCode {
             tracing::error!(%error, "API exited");
             ExitCode::FAILURE
         }
+    }
+}
+
+async fn admin(args: &[String]) -> Result<(), Box<dyn Error>> {
+    match platform_api::admin::run(args).await? {
+        Some(()) => Ok(()),
+        None => Err(platform_api::admin::USAGE.into()),
     }
 }
 
@@ -59,6 +69,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let config = ApiConfig::from_env()?;
     let auth = platform_api::AuthMode::from_env()?;
     let planner = platform_api::planner_from_env()?;
+    let governor = platform_api::governor_from_env(planner.is_some())?;
     let mut shutdown = ShutdownSignal::register()?;
     let startup = async {
         let database = Postgres::connect(&config.database)
@@ -68,6 +79,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
             .migrate()
             .await
             .map_err(|_| "PostgreSQL migrations failed")?;
+        if let Some(governor) = &governor {
+            database
+                .activate_policy(governor.bundle(), uuid::Uuid::new_v4())
+                .await
+                .map_err(|_| "Policy activation failed or would replace a newer policy version")?;
+        }
         let listener = TcpListener::bind(config.listen_addr).await?;
         Ok::<_, Box<dyn Error>>((database, listener))
     };
@@ -84,7 +101,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let (drain, drained) = oneshot::channel();
     let server = axum::serve(
         listener,
-        platform_api::configured_app(database.clone(), config.readiness_timeout, auth, planner),
+        platform_api::governed_app(
+            database.clone(),
+            config.readiness_timeout,
+            auth,
+            planner,
+            governor,
+        ),
     )
     .with_graceful_shutdown(async {
         let _ = drained.await;

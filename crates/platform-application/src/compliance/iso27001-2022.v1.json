@@ -1,0 +1,369 @@
+{
+  "schema": "platform.fabric/control-mapping/v1",
+  "version": 1,
+  "framework": "ISO/IEC 27001:2022 Annex A references",
+  "statement": "Candidate evidence mapping. It is not a certification, a conformity assessment or a complete ISMS.",
+  "controls": [
+    {
+      "reference": "A.5.15",
+      "objective": "Access follows server-owned rules",
+      "scope": "Platform API team permissions",
+      "owner": "Platform security owner",
+      "expected_evidence": [
+        "infrastructure_plan",
+        "approval_issued",
+        "approval_consumed"
+      ],
+      "repository_artifacts": [
+        "crates/platform-application/src/access.rs"
+      ],
+      "collection_method": "Written in the same transaction as the source decision.",
+      "collection_frequency": "Every governed operation",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Security reviewer, quarterly",
+      "known_gaps": [
+        "Denied requests are logged but not stored as evidence.",
+        "Azure RBAC assignments are templates only."
+      ],
+      "implementation_status": "partial"
+    },
+    {
+      "reference": "A.5.16",
+      "objective": "Identities are distinct and attributable",
+      "scope": "Principals recorded on plans, reviews and approvals",
+      "owner": "Identity administrator",
+      "expected_evidence": [
+        "infrastructure_plan",
+        "exception_reviewed",
+        "approval_issued"
+      ],
+      "repository_artifacts": [
+        "crates/platform-api/src/auth.rs"
+      ],
+      "collection_method": "Written in the same transaction as the source decision.",
+      "collection_frequency": "Every governed operation",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Identity owner, quarterly",
+      "known_gaps": [
+        "No joiner, mover and leaver records.",
+        "The principal registry is a local file."
+      ],
+      "implementation_status": "partial"
+    },
+    {
+      "reference": "A.5.18",
+      "objective": "Access rights are reviewed",
+      "scope": "Team entitlements and role assignments",
+      "owner": "Identity administrator",
+      "expected_evidence": [],
+      "repository_artifacts": [],
+      "collection_method": "Planned export from the identity provider.",
+      "collection_frequency": "Quarterly",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Security reviewer",
+      "known_gaps": [
+        "No access review records are collected.",
+        "PIM is designed and unverified."
+      ],
+      "implementation_status": "planned"
+    },
+    {
+      "reference": "A.8.5",
+      "objective": "Authentication is verified before authorization",
+      "scope": "Entra-format tokens on protected API routes",
+      "owner": "Platform security owner",
+      "expected_evidence": [],
+      "repository_artifacts": [
+        "crates/platform-api/tests/phase4_auth.rs"
+      ],
+      "collection_method": "Automated tests in the delivery pipeline.",
+      "collection_frequency": "Every change",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Security reviewer, per release",
+      "known_gaps": [
+        "Authentication events are not registry evidence.",
+        "Live tenant validation is unverified."
+      ],
+      "implementation_status": "partial"
+    },
+    {
+      "reference": "A.8.2",
+      "objective": "Privileged decisions need an independent person",
+      "scope": "Plan approval and policy exception review",
+      "owner": "Platform security owner",
+      "expected_evidence": [
+        "approval_issued",
+        "approval_consumed",
+        "exception_requested",
+        "exception_reviewed"
+      ],
+      "repository_artifacts": [
+        "migrations/0005_governance_evidence.sql"
+      ],
+      "collection_method": "Written in the same transaction as the source decision.",
+      "collection_frequency": "Every decision",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Security reviewer, monthly",
+      "known_gaps": [
+        "Host and database administrators act outside these records.",
+        "No privileged session evidence."
+      ],
+      "implementation_status": "partial"
+    },
+    {
+      "reference": "A.8.9",
+      "objective": "Configuration matches a versioned baseline",
+      "scope": "Compiled workload templates and the policy bundle",
+      "owner": "Platform engineering owner",
+      "expected_evidence": [
+        "policy_bundle_activated",
+        "policy_evaluation"
+      ],
+      "repository_artifacts": [
+        "infra/azure/governance/policy-bundle.json"
+      ],
+      "collection_method": "Written in the same transaction as the source decision.",
+      "collection_frequency": "Every evaluation and activation",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Platform reviewer, monthly",
+      "known_gaps": [
+        "Offline results do not show the state of deployed resources.",
+        "No live drift detection."
+      ],
+      "implementation_status": "partial"
+    },
+    {
+      "reference": "A.8.32",
+      "objective": "Changes are planned, reviewed and approved",
+      "scope": "Workload revisions, plans and approvals",
+      "owner": "Change owner",
+      "expected_evidence": [
+        "workload_event",
+        "execution_receipt",
+        "infrastructure_plan",
+        "approval_issued",
+        "approval_consumed"
+      ],
+      "repository_artifacts": [
+        "docs/governance-approvals.md"
+      ],
+      "collection_method": "Written in the same transaction as the source decision. Collected from event and receipt tables under the workload stream lock.",
+      "collection_frequency": "Every change",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Change reviewer, monthly",
+      "known_gaps": [
+        "No provider deployment evidence exists.",
+        "Emergency change handling is undocumented."
+      ],
+      "implementation_status": "partial"
+    },
+    {
+      "reference": "A.8.15",
+      "objective": "Relevant activity is recorded",
+      "scope": "Workload events and governed operations",
+      "owner": "Operations owner",
+      "expected_evidence": [
+        "workload_event",
+        "execution_receipt"
+      ],
+      "repository_artifacts": [
+        "crates/platform-api/src/correlation.rs"
+      ],
+      "collection_method": "Collected from event and receipt tables under the workload stream lock.",
+      "collection_frequency": "On evaluation and export",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Operations reviewer, monthly",
+      "known_gaps": [
+        "Application logs are not retained by the platform.",
+        "Read access is not recorded."
+      ],
+      "implementation_status": "partial"
+    },
+    {
+      "reference": "A.8.16",
+      "objective": "Activity is monitored for anomalies",
+      "scope": "Platform telemetry",
+      "owner": "Operations owner",
+      "expected_evidence": [],
+      "repository_artifacts": [],
+      "collection_method": "Planned for Phase 6.",
+      "collection_frequency": "Continuous",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Operations reviewer",
+      "known_gaps": [
+        "No metrics, alerts or detection rules exist."
+      ],
+      "implementation_status": "planned"
+    },
+    {
+      "reference": "A.8.20",
+      "objective": "Network exposure is controlled",
+      "scope": "Storage network rules in planned artifacts",
+      "owner": "Network owner",
+      "expected_evidence": [
+        "policy_evaluation"
+      ],
+      "repository_artifacts": [
+        "infra/azure/modules/private-storage.bicep"
+      ],
+      "collection_method": "Written in the same transaction as the source decision.",
+      "collection_frequency": "Every evaluation",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Network reviewer, monthly",
+      "known_gaps": [
+        "Effective routes, DNS and firewall state are unverified."
+      ],
+      "implementation_status": "partial"
+    },
+    {
+      "reference": "A.8.22",
+      "objective": "Environments are separated",
+      "scope": "Hub, spokes and the isolated sandbox",
+      "owner": "Network owner",
+      "expected_evidence": [
+        "infrastructure_plan"
+      ],
+      "repository_artifacts": [
+        "infra/azure/spoke.bicep"
+      ],
+      "collection_method": "Written in the same transaction as the source decision.",
+      "collection_frequency": "Every plan",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Network reviewer, quarterly",
+      "known_gaps": [
+        "Segregation is a template property without deployment evidence."
+      ],
+      "implementation_status": "partial"
+    },
+    {
+      "reference": "A.5.23",
+      "objective": "Cloud use follows defined governance",
+      "scope": "Policy initiative, assignments and cost ownership",
+      "owner": "Cloud governance owner",
+      "expected_evidence": [
+        "policy_bundle_activated",
+        "policy_evaluation",
+        "cost_allocation_run",
+        "budget_evaluation"
+      ],
+      "repository_artifacts": [
+        "infra/azure/governance/initiative.bicep"
+      ],
+      "collection_method": "Written in the same transaction as the source decision.",
+      "collection_frequency": "Every evaluation and monthly cost close",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Cloud governance board, quarterly",
+      "known_gaps": [
+        "Policies are not assigned in Azure.",
+        "Cost data is synthetic.",
+        "No provider exit plan."
+      ],
+      "implementation_status": "partial"
+    },
+    {
+      "reference": "A.8.25",
+      "objective": "Development follows a secure life cycle",
+      "scope": "Repository pipeline and boundary checks",
+      "owner": "Engineering owner",
+      "expected_evidence": [],
+      "repository_artifacts": [
+        "scripts/ci.sh",
+        "scripts/check-boundaries.ps1"
+      ],
+      "collection_method": "Pipeline runs linked from pull requests.",
+      "collection_frequency": "Every change",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Engineering reviewer, per release",
+      "known_gaps": [
+        "Pipeline runs are not imported into the registry."
+      ],
+      "implementation_status": "partial"
+    },
+    {
+      "reference": "A.8.29",
+      "objective": "Security behavior is tested",
+      "scope": "Authorization, approval and evaluator tests",
+      "owner": "Engineering owner",
+      "expected_evidence": [],
+      "repository_artifacts": [
+        "crates/platform-api/tests/postgres/governance.rs"
+      ],
+      "collection_method": "Automated suites in the delivery pipeline.",
+      "collection_frequency": "Every change",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Engineering reviewer, per release",
+      "known_gaps": [
+        "No penetration test evidence.",
+        "Test results are not registry evidence."
+      ],
+      "implementation_status": "partial"
+    },
+    {
+      "reference": "A.5.24",
+      "objective": "Incident handling is prepared",
+      "scope": "Recovery and exception runbooks",
+      "owner": "Incident owner",
+      "expected_evidence": [],
+      "repository_artifacts": [
+        "docs/runbooks/worker-recovery.md",
+        "docs/runbooks/evidence-export.md"
+      ],
+      "collection_method": "Planned exercise records.",
+      "collection_frequency": "Twice a year",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Incident reviewer",
+      "known_gaps": [
+        "Runbooks exist without exercise records.",
+        "No reporting channel or on-call process."
+      ],
+      "implementation_status": "planned"
+    },
+    {
+      "reference": "A.5.28",
+      "objective": "Evidence is identifiable and verifiable",
+      "scope": "Audit registry and reproducible exports",
+      "owner": "Audit owner",
+      "expected_evidence": [
+        "policy_evaluation",
+        "approval_issued",
+        "exception_reviewed",
+        "cost_dataset_imported"
+      ],
+      "repository_artifacts": [
+        "crates/platform-application/src/evidence.rs"
+      ],
+      "collection_method": "Written in the same transaction as the source decision.",
+      "collection_frequency": "Every governed operation",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Audit reviewer, quarterly",
+      "known_gaps": [
+        "Digests detect accidental change but do not bind a privileged database administrator.",
+        "No external timestamping or immutable storage."
+      ],
+      "implementation_status": "partial"
+    },
+    {
+      "reference": "A.5.36",
+      "objective": "Compliance with policy is reviewed",
+      "scope": "Evaluations and time-bound exceptions",
+      "owner": "Cloud governance owner",
+      "expected_evidence": [
+        "policy_evaluation",
+        "exception_requested",
+        "exception_reviewed",
+        "exception_revoked"
+      ],
+      "repository_artifacts": [
+        "docs/runbooks/policy-exceptions.md"
+      ],
+      "collection_method": "Written in the same transaction as the source decision.",
+      "collection_frequency": "Every evaluation",
+      "retention": "Append-only registry for the life of the database. Retention and disposal periods are an organizational decision.",
+      "reviewer": "Cloud governance board, monthly",
+      "known_gaps": [
+        "Azure compliance state is not collected."
+      ],
+      "implementation_status": "partial"
+    }
+  ]
+}

@@ -4,12 +4,15 @@ use std::future::Future;
 
 use platform_domain::Slug;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use thiserror::Error;
 use uuid::Uuid;
 
 use crate::{
     EventRecord,
     access::{Permission, Principal, PrincipalId},
+    evidence::EvidenceKind,
+    governance::{Clearance, GovernanceBinding, GovernanceTransaction, Governor, plan_evidence},
 };
 pub use artifact::{Plan, Planner, Targets, sha256};
 
@@ -35,6 +38,26 @@ pub enum PlanError {
     Expired,
     #[error("the approval has already been consumed")]
     Replayed,
+    #[error("governance is not configured or not activated")]
+    GovernanceDisabled,
+    #[error("current governance evidence is required")]
+    GovernanceRequired,
+    #[error("a mandatory policy rule is violated or indeterminate")]
+    GovernanceBlocked,
+    #[error("the policy or its findings have changed")]
+    PolicyChanged,
+    #[error("the policy evaluation is too old")]
+    EvaluationExpired,
+    #[error("the rule cannot be exempted")]
+    NotExemptable,
+    #[error("an open exception already covers this finding")]
+    ExceptionExists,
+    #[error("the exception has already been decided")]
+    ExceptionDecided,
+    #[error("the exception is expired, revoked or otherwise inactive")]
+    ExceptionInactive,
+    #[error("stored evidence does not match its digest")]
+    EvidenceIntegrity,
     #[error("planning storage failed")]
     Storage(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
@@ -89,6 +112,28 @@ pub struct Approval {
     pub expires_at_ms: i64,
     pub consumed_at_ms: Option<i64>,
     pub consumed_by: Option<PrincipalId>,
+    /// Absent on approvals issued without governance enforcement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub governance: Option<GovernanceBinding>,
+}
+
+impl Approval {
+    /// Evidence content covers immutable fields only, so later collection reproduces its digest.
+    pub fn issue_evidence(&self) -> Value {
+        json!({
+            "approval_id": self.id, "plan_id": self.plan_id, "operation": self.operation,
+            "binding": self.binding, "approved_by": self.approved_by,
+            "expires_at_ms": self.expires_at_ms, "governance": self.governance,
+        })
+    }
+
+    pub fn consumption_evidence(&self, consumer: PrincipalId, consumed_at_ms: i64) -> Value {
+        json!({
+            "approval_id": self.id, "plan_id": self.plan_id, "operation": self.operation,
+            "consumed_by": consumer, "consumed_at_ms": consumed_at_ms,
+            "cloud_execution_enabled": false,
+        })
+    }
 }
 
 #[derive(Serialize)]
@@ -119,7 +164,7 @@ pub trait PlanningStore: Send + Sync {
     ) -> impl Future<Output = Result<Self::Transaction, PlanError>> + Send;
 }
 
-pub trait PlanningTransaction: Send {
+pub trait PlanningTransaction: GovernanceTransaction {
     fn head(&mut self) -> impl Future<Output = Result<EventRecord, PlanError>> + Send;
     fn source(
         &mut self,
@@ -141,26 +186,40 @@ pub trait PlanningTransaction: Send {
         &mut self,
         id: Uuid,
         actor: PrincipalId,
-    ) -> impl Future<Output = Result<(), PlanError>> + Send;
+        valid_until_ms: i64,
+    ) -> impl Future<Output = Result<i64, PlanError>> + Send;
     fn commit(self) -> impl Future<Output = Result<(), PlanError>> + Send;
 }
 
+/// The authenticated principal and the request correlation ID recorded with its evidence.
+#[derive(Clone, Copy)]
+pub struct Caller<'a> {
+    pub principal: &'a Principal,
+    pub correlation_id: Uuid,
+}
+
 pub struct Planning<S> {
-    store: S,
-    planner: Planner,
+    pub(crate) store: S,
+    pub(crate) planner: Planner,
+    pub(crate) governor: Option<Governor>,
 }
 
 impl<S: PlanningStore> Planning<S> {
-    pub fn new(store: S, planner: Planner) -> Self {
-        Self { store, planner }
+    pub fn new(store: S, planner: Planner, governor: Option<Governor>) -> Self {
+        Self {
+            store,
+            planner,
+            governor,
+        }
     }
 
     pub async fn create(
         &self,
         name: &Slug,
-        actor: &Principal,
+        caller: Caller<'_>,
         version: i64,
     ) -> Result<Plan, PlanError> {
+        let actor = caller.principal;
         authorize(actor, Permission::Planner, None)?;
         if version < 1 {
             return Err(PlanError::InvalidRequest);
@@ -185,6 +244,15 @@ impl<S: PlanningStore> Planning<S> {
             None => {
                 let plan = Plan::seal(content, bytes, tx.now().await?, actor.id)?;
                 tx.insert_plan(&plan).await?;
+                let evidence = plan_evidence(
+                    caller,
+                    &plan,
+                    EvidenceKind::InfrastructurePlan,
+                    plan.id.clone(),
+                    plan.created_at_ms,
+                    &plan.evidence_content(),
+                )?;
+                tx.record(&evidence).await?;
                 plan
             }
         };
@@ -217,10 +285,11 @@ impl<S: PlanningStore> Planning<S> {
     pub async fn approve(
         &self,
         name: &Slug,
-        actor: &Principal,
+        caller: Caller<'_>,
         id: &str,
         request: ApprovalRequest,
     ) -> Result<Approval, PlanError> {
+        let actor = caller.principal;
         if !(1..=3600).contains(&request.ttl_seconds) {
             return Err(PlanError::InvalidRequest);
         }
@@ -231,17 +300,31 @@ impl<S: PlanningStore> Planning<S> {
         }
         self.verify_current(&mut tx, &plan, &request.check.binding)
             .await?;
+        let clearance = self
+            .clearance(&mut tx, &plan, request.evaluation_id)
+            .await?;
+        let issued_at_ms = tx.now().await?;
         let approval = Approval {
             id: Uuid::new_v4(),
-            plan_id: plan.id,
+            plan_id: plan.id.clone(),
             approved_by: actor.id,
             operation: request.check.operation,
             binding: request.check.binding,
-            expires_at_ms: tx.now().await? + request.ttl_seconds * 1_000,
+            expires_at_ms: issued_at_ms + request.ttl_seconds * 1_000,
             consumed_at_ms: None,
             consumed_by: None,
+            governance: clearance.map(|clearance| clearance.binding),
         };
         tx.insert_approval(&approval).await?;
+        let evidence = plan_evidence(
+            caller,
+            &plan,
+            EvidenceKind::ApprovalIssued,
+            approval.id.to_string(),
+            issued_at_ms,
+            &approval.issue_evidence(),
+        )?;
+        tx.record(&evidence).await?;
         tx.commit().await?;
         Ok(approval)
     }
@@ -249,11 +332,12 @@ impl<S: PlanningStore> Planning<S> {
     pub async fn validate(
         &self,
         name: &Slug,
-        actor: &Principal,
+        caller: Caller<'_>,
         id: &str,
         approval_id: Uuid,
         check: Check,
     ) -> Result<Validation, PlanError> {
+        let actor = caller.principal;
         let mut tx = self.store.begin_plan(name).await?;
         let plan = load(&mut tx, actor, Permission::Operator, id).await?;
         let approval = tx.approval(approval_id, &plan.id).await?;
@@ -270,7 +354,31 @@ impl<S: PlanningStore> Planning<S> {
         if approval.consumed_at_ms.is_some() {
             return Err(PlanError::Replayed);
         }
-        tx.consume(approval.id, actor.id).await?;
+        // An approval keeps the authority it was issued with. One issued before enforcement has no
+        // governance binding and cannot be consumed once a policy is active.
+        let evaluation = approval.governance.as_ref().map(|g| g.evaluation_id);
+        let valid_until_ms = match self.clearance(&mut tx, &plan, evaluation).await? {
+            None => i64::MAX,
+            Some(Clearance {
+                binding,
+                valid_until_ms,
+            }) => {
+                if approval.governance.as_ref() != Some(&binding) {
+                    return Err(PlanError::PolicyChanged);
+                }
+                valid_until_ms
+            }
+        };
+        let consumed_at_ms = tx.consume(approval.id, actor.id, valid_until_ms).await?;
+        let evidence = plan_evidence(
+            caller,
+            &plan,
+            EvidenceKind::ApprovalConsumed,
+            approval.id.to_string(),
+            consumed_at_ms,
+            &approval.consumption_evidence(actor.id, consumed_at_ms),
+        )?;
+        tx.record(&evidence).await?;
         tx.commit().await?;
         Ok(Validation {
             approval_id,
@@ -286,6 +394,18 @@ impl<S: PlanningStore> Planning<S> {
         plan: &Plan,
         binding: &Binding,
     ) -> Result<(), PlanError> {
+        self.verify_plan(tx, plan).await?;
+        if *binding != Binding::from(plan) {
+            return Err(PlanError::Mismatch);
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn verify_plan(
+        &self,
+        tx: &mut S::Transaction,
+        plan: &Plan,
+    ) -> Result<(), PlanError> {
         let head = tx.head().await?;
         if head.stream_version != plan.content.stream_version
             || head.event_id != plan.content.event_id
@@ -293,14 +413,14 @@ impl<S: PlanningStore> Planning<S> {
             return Err(PlanError::Stale);
         }
         let (current, _) = self.planner.artifacts(&tx.source(head).await?)?;
-        if current != plan.content || *binding != Binding::from(plan) {
+        if current != plan.content {
             return Err(PlanError::Mismatch);
         }
         Ok(())
     }
 }
 
-async fn load(
+pub(crate) async fn load(
     tx: &mut impl PlanningTransaction,
     actor: &Principal,
     permission: Permission,
@@ -333,6 +453,8 @@ fn authorize(
 pub struct ApprovalRequest {
     pub check: Check,
     pub ttl_seconds: i64,
+    /// Required while governance is enforced.
+    pub evaluation_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]

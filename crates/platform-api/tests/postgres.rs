@@ -1,5 +1,9 @@
 #[path = "postgres/execution.rs"]
 mod execution;
+#[path = "postgres/finops.rs"]
+mod finops;
+#[path = "postgres/governance.rs"]
+mod governance;
 #[path = "support/identity.rs"]
 mod identity;
 #[path = "postgres/planning.rs"]

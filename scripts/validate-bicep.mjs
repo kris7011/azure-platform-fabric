@@ -43,5 +43,36 @@ for (const environment of ['hub', 'development', 'production', 'sandbox']) {
   assert.equal(workload.environment, environment);
   assert.equal(workload.location, target.region);
   assert.match(workload.storageAccountName, /^[a-z0-9]{3,24}$/);
+  assert.equal(workload.costAllocation, `${workload.owner}--${workload.workload}`);
 }
+
+// The Rust evaluator tests read this committed copy, so it must equal the current compiler output.
+const fixture = join(root, 'crates', 'platform-api', 'tests', 'fixtures', 'workload.json');
+assert.deepEqual(read(fixture), read(output, 'workload.json'), 'refresh the compiled workload fixture');
+
+// Each bundle rule traces to one Azure definition or is declared local-only.
+const bundle = read(source, 'governance', 'policy-bundle.json');
+const definitions = read(output, 'governance', 'definitions.json');
+const definitionNames = new Set([
+  ...definitions.resources.filter(({name}) => !name.startsWith('[')).map(({name}) => name),
+  ...[...definitions.variables.tagPolicies, ...definitions.variables.storagePolicies].map(({name}) => `fabric-${name}`),
+]);
+const references = bundle.rules.filter((rule) => rule.azure_reference !== null);
+for (const rule of references) {
+  assert.equal(rule.azure_reference, rule.id);
+  assert.ok(definitionNames.delete(`fabric-${rule.id}`), `no Azure definition for ${rule.id}`);
+}
+assert.deepEqual(bundle.rules.filter((rule) => rule.azure_reference === null).map(({id}) => id), ['artifact-structure']);
+assert.deepEqual(references.filter((rule) => rule.effect === 'audit').map(({id}) => id), ['storage-private-endpoint']);
+assert.deepEqual([...definitionNames].sort(), ['fabric-private-subnets', 'fabric-resource-group-tags']);
+const initiative = JSON.stringify(read(output, 'governance', 'initiative.json').resources);
+for (const reference of ['allowed-locations', 'storage-private-endpoint', 'resource-group-tags', 'private-subnets']) {
+  assert.ok(initiative.includes(`'policyDefinitionReferenceId', '${reference}'`), reference);
+}
+assert.deepEqual(parameters('governance-initiative').allowedLocations, bundle.allowed_locations);
+const assignment = parameters('governance-assignment-production');
+assert.deepEqual(assignment.allowedLocations, bundle.allowed_locations);
+assert.equal(assignment.enforcementMode, 'DoNotEnforce');
+assert.deepEqual(parameters('governance-budget-sandbox').thresholds, [50, 80, 100]);
+console.log(`Policy traceability: ${references.length} rules map to Azure definitions, 1 is local-only, 2 definitions are Azure-only.`);
 console.log(`Bicep ${bicepVersion}: ${templateFiles.length} templates linted and compiled, ${parameterFiles.length} parameter sets compiled and checked.`);
