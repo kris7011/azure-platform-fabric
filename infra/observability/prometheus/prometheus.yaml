@@ -1,0 +1,45 @@
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+  evaluation_interval: 15s
+
+rule_files:
+  - recording.yaml
+  - slo.yaml
+  - alerts.yaml
+
+scrape_configs:
+  # Application metrics arrive over OTLP and are scraped once, here. The applications expose no
+  # metrics endpoint, so the same series cannot be collected twice.
+  - job_name: fabric
+    honor_labels: true
+    # Five processes at their theoretical maximum stay below this. Exceeding it drops the whole scrape.
+    sample_limit: 25000
+    label_limit: 12
+    label_value_length_limit: 128
+    static_configs:
+      - targets: [otel-collector:8889]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: (fabric|http_server)_.+
+        action: keep
+      - regex: __name__|job|instance|le|http_route|outcome|result|latency|command|event_type|operation|state|handler|timeliness|decision|transition|reason|role|queue|kind
+        action: labelkeep
+
+  - job_name: otel-collector
+    sample_limit: 1000
+    static_configs:
+      - targets: [otel-collector:8888]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: otelcol_(exporter|receiver|processor)_.+
+        action: keep
+
+  - job_name: tempo
+    sample_limit: 5000
+    static_configs:
+      - targets: [tempo:3200]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: tempo_(distributor_spans_received_total|discarded_spans_total)
+        action: keep

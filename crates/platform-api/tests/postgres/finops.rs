@@ -15,9 +15,9 @@ use super::{
 };
 
 const TEMPLATE: &[u8] = include_bytes!("../fixtures/workload.json");
-const COSTS: &str = include_str!("../../../../examples/finops/synthetic-costs.v1.json");
+pub(super) const COSTS: &str = include_str!("../../../../examples/finops/synthetic-costs.v1.json");
 const POLICY: &str = include_str!("../../../../examples/finops/allocation-policy.v1.json");
-const BUDGETS: &str = include_str!("../../../../examples/finops/budgets.v1.json");
+pub(super) const BUDGETS: &str = include_str!("../../../../examples/finops/budgets.v1.json");
 
 fn targets() -> Targets {
     serde_json::from_slice(TARGETS).unwrap()
@@ -28,7 +28,7 @@ fn slug(value: &str) -> Slug {
 }
 
 /// Moves the versioned fixture to the database's current month, where the test events exist.
-async fn current(pool: &PgPool) -> (BillingPeriod, impl Fn(&str) -> String) {
+pub(super) async fn current(pool: &PgPool) -> (BillingPeriod, impl Fn(&str) -> String) {
     let month: String =
         sqlx::query_scalar("SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM')")
             .fetch_one(pool)
@@ -42,18 +42,18 @@ async fn current(pool: &PgPool) -> (BillingPeriod, impl Fn(&str) -> String) {
     (period, rebase)
 }
 
-fn dataset(text: &str, change: impl Fn(&mut Value)) -> Dataset {
+pub(super) fn dataset(text: &str, change: impl Fn(&mut Value)) -> Dataset {
     let mut value: Value = serde_json::from_str(text).unwrap();
     change(&mut value);
     Dataset::parse(&serde_json::to_vec(&value).unwrap(), &targets()).unwrap()
 }
 
-fn policy() -> AllocationPolicy {
+pub(super) fn policy() -> AllocationPolicy {
     AllocationPolicy::parse(POLICY.as_bytes()).unwrap()
 }
 
 /// Submits the three fixture workloads, completes them and seals one plan for each.
-async fn workloads(pool: &PgPool) {
+pub(super) async fn workloads(pool: &PgPool) {
     let database = Postgres::new(pool.clone());
     let commands = WorkloadCommands::new(database.clone());
     let planner = Planner::new(targets(), TEMPLATE).unwrap();
@@ -104,7 +104,7 @@ async fn count(pool: &PgPool, query: &'static str) -> i64 {
 
 const RECORDS: &str = "SELECT count(*) FROM cost_records";
 
-async fn run_allocation(database: &Postgres, period: BillingPeriod) -> Vec<(Run, bool)> {
+pub(super) async fn run_allocation(database: &Postgres, period: BillingPeriod) -> Vec<(Run, bool)> {
     allocate(database, period, &policy(), Uuid::new_v4())
         .await
         .unwrap()

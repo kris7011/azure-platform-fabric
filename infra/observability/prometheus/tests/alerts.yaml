@@ -1,0 +1,289 @@
+# Each alert is tested below its threshold, before its duration, while firing and after recovery.
+rule_files:
+  - ../recording.yaml
+  - ../slo.yaml
+  - ../alerts.yaml
+
+evaluation_interval: 15s
+
+tests:
+  - name: a healthy quiet system raises nothing
+    interval: 15s
+    input_series: &healthy
+      - {series: 'up{job="otel-collector", instance="c"}', values: '1x480'}
+      - {series: 'up{job="tempo", instance="t"}', values: '1x480'}
+      - {series: 'fabric_process_up{instance="a", role="api"}', values: '1x480'}
+      - {series: 'fabric_process_up{instance="w", role="worker"}', values: '1x480'}
+      - {series: 'fabric_database_available{instance="a"}', values: '1x480'}
+      - {series: 'fabric_worker_storage_available{instance="w"}', values: '1x480'}
+      - {series: 'fabric_execution_outbox_pending{instance="a"}', values: '0x480'}
+      - {series: 'fabric_execution_jobs{instance="a", state="pending"}', values: '0x480'}
+      - {series: 'fabric_execution_oldest_age_seconds{instance="a", queue="jobs"}', values: '0x480'}
+      - {series: 'fabric_projection_discrepancies{instance="a", kind="behind"}', values: '0x480'}
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="good", latency="within"}', values: '0x480'}
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="bad", latency="any"}', values: '0x480'}
+      - {series: 'fabric_execution_completed_total{instance="w", outcome="dead_lettered"}', values: '0x480'}
+      - {series: 'fabric_evidence_failures_total{instance="a", reason="integrity"}', values: '0x480'}
+      - {series: 'fabric_operations_total{instance="a", operation="cost_allocation", outcome="reconciliation_failed"}', values: '0x480'}
+    promql_expr_test:
+      - {expr: 'ALERTS', eval_time: 5m, exp_samples: []}
+      - {expr: 'ALERTS', eval_time: 2h, exp_samples: []}
+
+  - name: a collector outage is reported as unknown state and never as an API outage
+    interval: 15s
+    input_series:
+      - {series: 'up{job="otel-collector", instance="c"}', values: '1x20 0x20 1x40'}
+      - {series: 'up{job="tempo", instance="t"}', values: '1x80'}
+      - {series: 'fabric_process_up{instance="a", role="api"}', values: '1x20 stale _x19 1x40'}
+      - {series: 'fabric_process_up{instance="w", role="worker"}', values: '1x20 stale _x19 1x40'}
+      - {series: 'fabric_execution_outbox_pending{instance="a"}', values: '0x20 stale _x19 0x40'}
+    alert_rule_test:
+      - {alertname: FabricTelemetryCollectorUnavailable, eval_time: 5m15s, exp_alerts: []}
+      - alertname: FabricTelemetryCollectorUnavailable
+        eval_time: 7m
+        exp_alerts:
+          - exp_labels: {severity: warning, job: otel-collector, instance: c}
+            exp_annotations:
+              summary: The telemetry collector cannot be scraped. Service state is unknown.
+              runbook: docs/runbooks/collector-outage.md
+      - {alertname: FabricApiUnavailable, eval_time: 9m, exp_alerts: []}
+      - {alertname: FabricWorkerUnavailable, eval_time: 9m, exp_alerts: []}
+      - {alertname: FabricTelemetryCollectorUnavailable, eval_time: 11m, exp_alerts: []}
+
+  - name: no telemetry at all is reported instead of staying silent
+    interval: 15s
+    input_series: []
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{alertname="FabricTelemetryCollectorUnavailable"}', value: 1}
+          - {labels: '{alertname="FabricTraceBackendUnavailable"}', value: 1}
+
+  - name: a missing API behind a healthy collector is an outage
+    interval: 15s
+    input_series:
+      - {series: 'up{job="otel-collector", instance="c"}', values: '1x80'}
+      - {series: 'fabric_process_up{instance="a", role="api"}', values: '1x20 stale _x29 1x30'}
+      - {series: 'fabric_process_up{instance="w", role="worker"}', values: '1x80'}
+    alert_rule_test:
+      - {alertname: FabricApiUnavailable, eval_time: 5m30s, exp_alerts: []}
+      - alertname: FabricApiUnavailable
+        eval_time: 7m
+        exp_alerts:
+          - exp_labels: {severity: critical, role: api}
+            exp_annotations:
+              summary: The collector is healthy and no API process reports to it.
+              runbook: docs/runbooks/api-incidents.md#api-unavailable
+      - {alertname: FabricWorkerUnavailable, eval_time: 7m, exp_alerts: []}
+      - {alertname: FabricApiUnavailable, eval_time: 15m, exp_alerts: []}
+
+  - name: a missing worker behind a healthy collector is an outage
+    interval: 15s
+    input_series:
+      - {series: 'up{job="otel-collector", instance="c"}', values: '1x80'}
+      - {series: 'fabric_process_up{instance="a", role="api"}', values: '1x80'}
+    alert_rule_test:
+      - {alertname: FabricWorkerUnavailable, eval_time: 30s, exp_alerts: []}
+      - alertname: FabricWorkerUnavailable
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels: {severity: critical, role: worker}
+            exp_annotations:
+              summary: The collector is healthy and no worker process reports to it.
+              runbook: docs/runbooks/worker-recovery.md
+      - {alertname: FabricApiUnavailable, eval_time: 10m, exp_alerts: []}
+
+  - name: one replica without storage is enough to alert, and a short blip is not
+    interval: 15s
+    input_series:
+      - {series: 'fabric_database_available{instance="a"}', values: '1x10 0 1x9 0x20 1x40'}
+      - {series: 'fabric_database_available{instance="b"}', values: '1x80'}
+      - {series: 'fabric_worker_storage_available{instance="w"}', values: '1x20 0x20 1x40'}
+      - {series: 'fabric_process_up{instance="a", role="api"}', values: '1x80'}
+      - {series: 'fabric_execution_outbox_pending{instance="a"}', values: '0x22 stale _x17 0x40'}
+    alert_rule_test:
+      - {alertname: FabricDatabaseUnavailable, eval_time: 3m, exp_alerts: []}
+      - alertname: FabricDatabaseUnavailable
+        eval_time: 7m
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: An API process cannot read durable state from PostgreSQL.
+              runbook: docs/runbooks/database-outage.md
+      - alertname: FabricWorkerStorageUnavailable
+        eval_time: 7m
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: A worker cannot reach its storage, so work waits or leases expire.
+              runbook: docs/runbooks/database-outage.md
+      - alertname: FabricDurableStateUnknown
+        eval_time: 9m
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: The API exports telemetry but has no recent sample of durable state.
+              runbook: docs/runbooks/database-outage.md
+      - {alertname: FabricDatabaseUnavailable, eval_time: 15m, exp_alerts: []}
+      - {alertname: FabricWorkerStorageUnavailable, eval_time: 15m, exp_alerts: []}
+      - {alertname: FabricDurableStateUnknown, eval_time: 15m, exp_alerts: []}
+
+  - name: the server error threshold is exclusive, sustained and needs traffic
+    interval: 15s
+    input_series:
+      # Exactly 5 percent for 10 minutes, then 10 percent, then none.
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="good", latency="within"}', values: '0+95x40 3800+90x60 9200+100x80'}
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="bad", latency="any"}', values: '0+4.9x40 196+10x60 796x80'}
+    alert_rule_test:
+      - {alertname: FabricServerErrorRate, eval_time: 10m, exp_alerts: []}
+      - alertname: FabricServerErrorRate
+        eval_time: 18m
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: More than 5 percent of eligible requests failed over 5 minutes.
+              runbook: docs/runbooks/api-incidents.md#elevated-server-errors
+      - {alertname: FabricServerErrorRate, eval_time: 40m, exp_alerts: []}
+
+  - name: a few failed requests without traffic do not page anyone
+    interval: 15s
+    input_series:
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="bad", latency="any"}', values: '0+0.5x240'}
+    alert_rule_test:
+      - {alertname: FabricServerErrorRate, eval_time: 10m, exp_alerts: []}
+
+  - name: high latency must last
+    interval: 15s
+    input_series:
+      - {series: 'http_server_request_duration_seconds_bucket{instance="a", http_route="/v1/workloads", outcome="success", le="0.3"}', values: '0+20x40 800x60 800+40x60'}
+      - {series: 'http_server_request_duration_seconds_bucket{instance="a", http_route="/v1/workloads", outcome="success", le="0.5"}', values: '0+20x40 800+20x60 2000+40x60'}
+      - {series: 'http_server_request_duration_seconds_bucket{instance="a", http_route="/v1/workloads", outcome="success", le="+Inf"}', values: '0+20x40 800+20x60 2000+40x60'}
+      - {series: 'http_server_request_duration_seconds_count{instance="a", http_route="/v1/workloads", outcome="success"}', values: '0+20x40 800+20x60 2000+40x60'}
+    alert_rule_test:
+      - {alertname: FabricHighLatency, eval_time: 10m, exp_alerts: []}
+      - {alertname: FabricHighLatency, eval_time: 13m, exp_alerts: []}
+      - alertname: FabricHighLatency
+        eval_time: 20m
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: The 95th percentile of successful requests exceeds 300 ms.
+              runbook: docs/runbooks/api-incidents.md#high-latency
+      - {alertname: FabricHighLatency, eval_time: 38m, exp_alerts: []}
+
+  - name: backlog and age thresholds are exclusive, sustained and recover
+    interval: 15s
+    input_series:
+      - {series: 'fabric_execution_outbox_pending{instance="a"}', values: '60x40 61x40 0x40'}
+      - {series: 'fabric_execution_jobs{instance="a", state="pending"}', values: '40x120'}
+      # Dead letters and running jobs are not a backlog.
+      - {series: 'fabric_execution_jobs{instance="a", state="dead_lettered"}', values: '900x120'}
+      - {series: 'fabric_execution_oldest_age_seconds{instance="a", queue="jobs"}', values: '60x40 61x40 0x40'}
+      - {series: 'fabric_execution_oldest_age_seconds{instance="a", queue="outbox"}', values: '1x120'}
+    alert_rule_test:
+      - {alertname: FabricQueueBacklog, eval_time: 10m, exp_alerts: []}
+      - {alertname: FabricQueueBacklog, eval_time: 14m, exp_alerts: []}
+      - alertname: FabricQueueBacklog
+        eval_time: 16m
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: More than 100 messages and pending jobs have waited for 5 minutes.
+              runbook: docs/runbooks/queue-backlog.md
+      - {alertname: FabricOldWaitingWork, eval_time: 10m, exp_alerts: []}
+      - alertname: FabricOldWaitingWork
+        eval_time: 12m
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: The oldest due work has waited longer than 60 seconds.
+              runbook: docs/runbooks/queue-backlog.md
+      - {alertname: FabricQueueBacklog, eval_time: 28m, exp_alerts: []}
+      - {alertname: FabricOldWaitingWork, eval_time: 28m, exp_alerts: []}
+
+  - name: one dead letter alerts and a retry does not
+    interval: 15s
+    input_series:
+      - {series: 'fabric_execution_completed_total{instance="w", outcome="dead_lettered"}', values: '0x40 1x200'}
+      - {series: 'fabric_execution_attempts_total{instance="w", outcome="retry_scheduled"}', values: '0+5x240'}
+    alert_rule_test:
+      - {alertname: FabricDeadLetters, eval_time: 10m, exp_alerts: []}
+      - alertname: FabricDeadLetters
+        eval_time: 12m
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: A logical execution exhausted its attempts or cannot succeed.
+              runbook: docs/runbooks/dead-letter-recovery.md
+      - {alertname: FabricDeadLetters, eval_time: 40m, exp_alerts: []}
+
+  - name: inconsistent projections and failed evidence or operations alert
+    interval: 15s
+    input_series:
+      - {series: 'fabric_projection_discrepancies{instance="a", kind="behind"}', values: '0x20 1x20 0x40'}
+      - {series: 'fabric_evidence_failures_total{instance="a", reason="integrity"}', values: '0x20 1x200'}
+      - {series: 'fabric_operations_total{instance="a", operation="cost_allocation", outcome="reconciliation_failed"}', values: '0x20 1x200'}
+      - {series: 'fabric_operations_total{instance="b", operation="cost_allocation", outcome="reconciliation_failed"}', values: '0x20 1x200'}
+      - {series: 'fabric_operations_total{instance="a", operation="cost_import", outcome="rejected"}', values: '0+1x220'}
+    alert_rule_test:
+      - {alertname: FabricProjectionInconsistent, eval_time: 5m, exp_alerts: []}
+      - alertname: FabricProjectionInconsistent
+        eval_time: 6m30s
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: A stored projection differs from the durable event head of its stream.
+              runbook: docs/runbooks/backup-and-restore.md#projection-differs-from-history
+      - {alertname: FabricProjectionInconsistent, eval_time: 14m, exp_alerts: []}
+      - alertname: FabricEvidenceFailure
+        eval_time: 6m30s
+        exp_alerts:
+          - exp_labels: {severity: critical, reason: integrity}
+            exp_annotations:
+              summary: Audit evidence could not be recorded or did not match its digests.
+              runbook: docs/runbooks/evidence-export.md
+      - alertname: FabricOperationFailed
+        eval_time: 6m30s
+        exp_alerts:
+          - exp_labels: {severity: warning, operation: cost_allocation, outcome: reconciliation_failed}
+            exp_annotations:
+              summary: An administrative operation failed or its totals did not reconcile.
+              runbook: docs/runbooks/cost-reconciliation.md
+      - {alertname: FabricEvidenceFailure, eval_time: 40m, exp_alerts: []}
+
+  - name: a fast burn needs both windows and stops when the short window recovers
+    interval: 15s
+    input_series:
+      # One hour without failures, 15 minutes with 20 percent failures, then none.
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="good", latency="within"}', values: '0+100x240 24000+80x60 28800+100x120'}
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="bad", latency="any"}', values: '0x240 0+20x60 1200x120'}
+    alert_rule_test:
+      - {alertname: FabricErrorBudgetBurn, eval_time: 1h, exp_alerts: []}
+      - alertname: FabricErrorBudgetBurn
+        eval_time: 1h14m
+        exp_alerts:
+          - exp_labels: {severity: critical, pace: fast, slo: api_availability}
+            exp_annotations:
+              summary: api_availability consumes a 30 day budget in about two days.
+              runbook: docs/runbooks/slo-burn-rate.md
+    promql_expr_test:
+      # The one hour window still burns, and the five minute window ends the fast alert.
+      - expr: count(slo:burn_rate:1h{slo="api_availability"} > 14.4)
+        eval_time: 1h25m
+        exp_samples:
+          - {labels: '{}', value: 1}
+      - {expr: 'ALERTS{alertname="FabricErrorBudgetBurn", pace="fast"}', eval_time: 1h25m, exp_samples: []}
+
+  - name: a burn just below the fast threshold stays silent at that severity
+    interval: 15s
+    input_series:
+      # 1.4 percent failures is a burn rate of 14.
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="good", latency="within"}', values: '0+986x480'}
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="bad", latency="any"}', values: '0+14x480'}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertname="FabricErrorBudgetBurn", pace="fast"}', eval_time: 2h, exp_samples: []}
+      - expr: count(ALERTS{alertname="FabricErrorBudgetBurn", pace="medium", alertstate="firing"})
+        eval_time: 2h
+        exp_samples:
+          - {labels: '{}', value: 1}

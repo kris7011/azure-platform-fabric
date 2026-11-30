@@ -8,7 +8,14 @@ mod governance;
 mod identity;
 #[path = "postgres/planning.rs"]
 mod planning;
+#[path = "support/telemetry.rs"]
+#[allow(dead_code)]
+mod probe;
+#[path = "postgres/recovery.rs"]
+mod recovery;
 mod support;
+#[path = "postgres/telemetry.rs"]
+mod telemetry;
 
 use std::time::Duration;
 

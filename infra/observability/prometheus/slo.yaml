@@ -1,0 +1,217 @@
+# Illustrative local objectives. They are not verified service levels or agreements.
+# A window with too few events has no ratio at all, so missing traffic never reads as success.
+groups:
+  - name: fabric-slo-definitions
+    rules:
+      - record: slo:objective:ratio
+        expr: vector(0.999)
+        labels: {slo: api_availability}
+      - record: slo:minimum_events:count
+        expr: vector(20)
+        labels: {slo: api_availability}
+      - record: slo:objective:ratio
+        expr: vector(0.95)
+        labels: {slo: api_latency}
+      - record: slo:minimum_events:count
+        expr: vector(20)
+        labels: {slo: api_latency}
+      - record: slo:objective:ratio
+        expr: vector(0.99)
+        labels: {slo: execution_reliability}
+      - record: slo:minimum_events:count
+        expr: vector(5)
+        labels: {slo: execution_reliability}
+      - record: slo:objective:ratio
+        expr: vector(0.95)
+        labels: {slo: queue_timeliness}
+      - record: slo:minimum_events:count
+        expr: vector(5)
+        labels: {slo: queue_timeliness}
+
+  - name: fabric-slo-fast-windows
+    interval: 15s
+    rules:
+      - record: slo:events:increase5m
+        expr: sum(increase(fabric_api_sli_requests_total[5m]))
+        labels: {slo: api_availability}
+      - record: slo:bad_events:increase5m
+        expr: sum(increase(fabric_api_sli_requests_total{result="bad"}[5m]))
+        labels: {slo: api_availability}
+      - record: slo:events:increase5m
+        expr: sum(increase(fabric_api_sli_requests_total[5m]))
+        labels: {slo: api_latency}
+      - record: slo:bad_events:increase5m
+        expr: sum(increase(fabric_api_sli_requests_total{latency!="within"}[5m]))
+        labels: {slo: api_latency}
+      - record: slo:events:increase5m
+        expr: sum(increase(fabric_execution_completed_total[5m]))
+        labels: {slo: execution_reliability}
+      - record: slo:bad_events:increase5m
+        expr: sum(increase(fabric_execution_completed_total{outcome="dead_lettered"}[5m]))
+        labels: {slo: execution_reliability}
+      - record: slo:events:increase5m
+        expr: sum(increase(fabric_execution_sli_starts_total[5m]))
+        labels: {slo: queue_timeliness}
+      - record: slo:bad_events:increase5m
+        expr: sum(increase(fabric_execution_sli_starts_total{timeliness="beyond"}[5m]))
+        labels: {slo: queue_timeliness}
+      - record: slo:error_ratio:5m
+        expr: slo:bad_events:increase5m / (slo:events:increase5m >= on (slo) slo:minimum_events:count)
+      - record: slo:burn_rate:5m
+        expr: slo:error_ratio:5m / on (slo) (1 - slo:objective:ratio)
+      - record: slo:events:increase30m
+        expr: sum(increase(fabric_api_sli_requests_total[30m]))
+        labels: {slo: api_availability}
+      - record: slo:bad_events:increase30m
+        expr: sum(increase(fabric_api_sli_requests_total{result="bad"}[30m]))
+        labels: {slo: api_availability}
+      - record: slo:events:increase30m
+        expr: sum(increase(fabric_api_sli_requests_total[30m]))
+        labels: {slo: api_latency}
+      - record: slo:bad_events:increase30m
+        expr: sum(increase(fabric_api_sli_requests_total{latency!="within"}[30m]))
+        labels: {slo: api_latency}
+      - record: slo:events:increase30m
+        expr: sum(increase(fabric_execution_completed_total[30m]))
+        labels: {slo: execution_reliability}
+      - record: slo:bad_events:increase30m
+        expr: sum(increase(fabric_execution_completed_total{outcome="dead_lettered"}[30m]))
+        labels: {slo: execution_reliability}
+      - record: slo:events:increase30m
+        expr: sum(increase(fabric_execution_sli_starts_total[30m]))
+        labels: {slo: queue_timeliness}
+      - record: slo:bad_events:increase30m
+        expr: sum(increase(fabric_execution_sli_starts_total{timeliness="beyond"}[30m]))
+        labels: {slo: queue_timeliness}
+      - record: slo:error_ratio:30m
+        expr: slo:bad_events:increase30m / (slo:events:increase30m >= on (slo) slo:minimum_events:count)
+      - record: slo:burn_rate:30m
+        expr: slo:error_ratio:30m / on (slo) (1 - slo:objective:ratio)
+      - record: slo:events:increase1h
+        expr: sum(increase(fabric_api_sli_requests_total[1h]))
+        labels: {slo: api_availability}
+      - record: slo:bad_events:increase1h
+        expr: sum(increase(fabric_api_sli_requests_total{result="bad"}[1h]))
+        labels: {slo: api_availability}
+      - record: slo:events:increase1h
+        expr: sum(increase(fabric_api_sli_requests_total[1h]))
+        labels: {slo: api_latency}
+      - record: slo:bad_events:increase1h
+        expr: sum(increase(fabric_api_sli_requests_total{latency!="within"}[1h]))
+        labels: {slo: api_latency}
+      - record: slo:events:increase1h
+        expr: sum(increase(fabric_execution_completed_total[1h]))
+        labels: {slo: execution_reliability}
+      - record: slo:bad_events:increase1h
+        expr: sum(increase(fabric_execution_completed_total{outcome="dead_lettered"}[1h]))
+        labels: {slo: execution_reliability}
+      - record: slo:events:increase1h
+        expr: sum(increase(fabric_execution_sli_starts_total[1h]))
+        labels: {slo: queue_timeliness}
+      - record: slo:bad_events:increase1h
+        expr: sum(increase(fabric_execution_sli_starts_total{timeliness="beyond"}[1h]))
+        labels: {slo: queue_timeliness}
+      - record: slo:error_ratio:1h
+        expr: slo:bad_events:increase1h / (slo:events:increase1h >= on (slo) slo:minimum_events:count)
+      - record: slo:burn_rate:1h
+        expr: slo:error_ratio:1h / on (slo) (1 - slo:objective:ratio)
+
+  - name: fabric-slo-slow-windows
+    interval: 1m
+    rules:
+      - record: slo:events:increase6h
+        expr: sum(increase(fabric_api_sli_requests_total[6h]))
+        labels: {slo: api_availability}
+      - record: slo:bad_events:increase6h
+        expr: sum(increase(fabric_api_sli_requests_total{result="bad"}[6h]))
+        labels: {slo: api_availability}
+      - record: slo:events:increase6h
+        expr: sum(increase(fabric_api_sli_requests_total[6h]))
+        labels: {slo: api_latency}
+      - record: slo:bad_events:increase6h
+        expr: sum(increase(fabric_api_sli_requests_total{latency!="within"}[6h]))
+        labels: {slo: api_latency}
+      - record: slo:events:increase6h
+        expr: sum(increase(fabric_execution_completed_total[6h]))
+        labels: {slo: execution_reliability}
+      - record: slo:bad_events:increase6h
+        expr: sum(increase(fabric_execution_completed_total{outcome="dead_lettered"}[6h]))
+        labels: {slo: execution_reliability}
+      - record: slo:events:increase6h
+        expr: sum(increase(fabric_execution_sli_starts_total[6h]))
+        labels: {slo: queue_timeliness}
+      - record: slo:bad_events:increase6h
+        expr: sum(increase(fabric_execution_sli_starts_total{timeliness="beyond"}[6h]))
+        labels: {slo: queue_timeliness}
+      - record: slo:error_ratio:6h
+        expr: slo:bad_events:increase6h / (slo:events:increase6h >= on (slo) slo:minimum_events:count)
+      - record: slo:burn_rate:6h
+        expr: slo:error_ratio:6h / on (slo) (1 - slo:objective:ratio)
+      - record: slo:events:increase3d
+        expr: sum(increase(fabric_api_sli_requests_total[3d]))
+        labels: {slo: api_availability}
+      - record: slo:bad_events:increase3d
+        expr: sum(increase(fabric_api_sli_requests_total{result="bad"}[3d]))
+        labels: {slo: api_availability}
+      - record: slo:events:increase3d
+        expr: sum(increase(fabric_api_sli_requests_total[3d]))
+        labels: {slo: api_latency}
+      - record: slo:bad_events:increase3d
+        expr: sum(increase(fabric_api_sli_requests_total{latency!="within"}[3d]))
+        labels: {slo: api_latency}
+      - record: slo:events:increase3d
+        expr: sum(increase(fabric_execution_completed_total[3d]))
+        labels: {slo: execution_reliability}
+      - record: slo:bad_events:increase3d
+        expr: sum(increase(fabric_execution_completed_total{outcome="dead_lettered"}[3d]))
+        labels: {slo: execution_reliability}
+      - record: slo:events:increase3d
+        expr: sum(increase(fabric_execution_sli_starts_total[3d]))
+        labels: {slo: queue_timeliness}
+      - record: slo:bad_events:increase3d
+        expr: sum(increase(fabric_execution_sli_starts_total{timeliness="beyond"}[3d]))
+        labels: {slo: queue_timeliness}
+      - record: slo:error_ratio:3d
+        expr: slo:bad_events:increase3d / (slo:events:increase3d >= on (slo) slo:minimum_events:count)
+      - record: slo:burn_rate:3d
+        expr: slo:error_ratio:3d / on (slo) (1 - slo:objective:ratio)
+      - record: slo:events:increase30d
+        expr: sum(increase(fabric_api_sli_requests_total[30d]))
+        labels: {slo: api_availability}
+      - record: slo:bad_events:increase30d
+        expr: sum(increase(fabric_api_sli_requests_total{result="bad"}[30d]))
+        labels: {slo: api_availability}
+      - record: slo:events:increase30d
+        expr: sum(increase(fabric_api_sli_requests_total[30d]))
+        labels: {slo: api_latency}
+      - record: slo:bad_events:increase30d
+        expr: sum(increase(fabric_api_sli_requests_total{latency!="within"}[30d]))
+        labels: {slo: api_latency}
+      - record: slo:events:increase30d
+        expr: sum(increase(fabric_execution_completed_total[30d]))
+        labels: {slo: execution_reliability}
+      - record: slo:bad_events:increase30d
+        expr: sum(increase(fabric_execution_completed_total{outcome="dead_lettered"}[30d]))
+        labels: {slo: execution_reliability}
+      - record: slo:events:increase30d
+        expr: sum(increase(fabric_execution_sli_starts_total[30d]))
+        labels: {slo: queue_timeliness}
+      - record: slo:bad_events:increase30d
+        expr: sum(increase(fabric_execution_sli_starts_total{timeliness="beyond"}[30d]))
+        labels: {slo: queue_timeliness}
+      - record: slo:error_ratio:30d
+        expr: slo:bad_events:increase30d / (slo:events:increase30d >= on (slo) slo:minimum_events:count)
+      - record: slo:burn_rate:30d
+        expr: slo:error_ratio:30d / on (slo) (1 - slo:objective:ratio)
+
+  - name: fabric-slo-budget
+    interval: 1m
+    rules:
+      - record: slo:sli:30d
+        expr: 1 - slo:error_ratio:30d
+      # Negative when more failures occurred than the objective allows.
+      - record: slo:error_budget_remaining:30d
+        expr: 1 - slo:burn_rate:30d
+      # The share of the 30 day window that this Prometheus actually observed.
+      - record: slo:window_coverage:30d
+        expr: clamp_max(count_over_time(slo:objective:ratio[30d:5m]) * 300 / (30 * 86400), 1)

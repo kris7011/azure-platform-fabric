@@ -1,32 +1,54 @@
 use std::{error::Error, future::IntoFuture, process::ExitCode};
 
 use platform_infrastructure::{
-    config::{ApiConfig, log_filter},
-    postgres::Postgres,
-    runtime::{ShutdownSignal, init_logging},
+    config::{ApiConfig, TelemetryConfig, TelemetryMode},
+    postgres::{Operation, OperationOutcome, Postgres},
+    runtime::{ShutdownSignal, init_observability},
+    telemetry::{
+        SHUTDOWN_LIMIT,
+        metrics::{Metrics, StateFeed},
+    },
 };
-use tokio::{net::TcpListener, sync::oneshot, time::timeout};
+use tokio::{
+    net::TcpListener,
+    sync::oneshot,
+    task::JoinHandle,
+    time::{Instant, timeout},
+};
+use tracing::Instrument;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let filter = match log_filter() {
-        Ok(filter) => filter,
+    let args: Vec<_> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    // Administrative commands have their own identity, so they never look like a serving instance.
+    let service = if args.is_empty() {
+        "platform-api"
+    } else {
+        "platform-api-admin"
+    };
+    let (telemetry, config) = match init_observability(service) {
+        Ok(started) => started,
         Err(error) => {
             eprintln!("{error}");
             return ExitCode::FAILURE;
         }
     };
-    init_logging(filter);
-
-    let args: Vec<_> = std::env::args_os()
-        .skip(1)
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
+    let command = args.first().map(String::as_str);
     let result = match args.as_slice() {
-        [] => run().await,
-        [command] if command == "rebuild-projection" => rebuild_projection().await,
-        _ => admin(&args).await,
+        [] => run(telemetry.metrics(), &config).await,
+        [command] if command == "rebuild-projection" => {
+            rebuild_projection().instrument(admin_span(command)).await
+        }
+        _ => {
+            admin(&args)
+                .instrument(admin_span(command.unwrap_or_default()))
+                .await
+        }
     };
+    telemetry.shutdown(SHUTDOWN_LIMIT).await;
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -34,6 +56,11 @@ async fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn admin_span(command: &str) -> tracing::Span {
+    let command = platform_api::admin::command_label(command);
+    tracing::info_span!("admin.command", command)
 }
 
 async fn admin(args: &[String]) -> Result<(), Box<dyn Error>> {
@@ -48,7 +75,16 @@ async fn rebuild_projection() -> Result<(), Box<dyn Error>> {
     let database = Postgres::connect(&config.database)
         .await
         .map_err(|_| "PostgreSQL connection failed")?;
+    let start = Instant::now();
     let result = database.rebuild_projection().await;
+    let outcome = if result.is_ok() {
+        OperationOutcome::Succeeded
+    } else {
+        OperationOutcome::Failed
+    };
+    database
+        .record_operation(Operation::ProjectionRebuild, &[outcome], start)
+        .await;
     database.close().await;
     match result {
         Ok(workloads) => tracing::info!(workloads, "workload projection rebuilt"),
@@ -65,7 +101,21 @@ async fn rebuild_projection() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-async fn run() -> Result<(), Box<dyn Error>> {
+/// Samples durable state for metrics. Only a serving API with an exporter does this.
+fn sample_state(database: &Postgres, config: &TelemetryConfig) -> Option<JoinHandle<()>> {
+    if config.mode == TelemetryMode::Disabled {
+        return None;
+    }
+    let feed = StateFeed::default();
+    let every = config.state_interval;
+    database.metrics().observe_state(&feed, every * 3);
+    let database = database.clone();
+    Some(tokio::spawn(async move {
+        database.sample_periodically(every, feed).await;
+    }))
+}
+
+async fn run(metrics: &Metrics, telemetry: &TelemetryConfig) -> Result<(), Box<dyn Error>> {
     let config = ApiConfig::from_env()?;
     let auth = platform_api::AuthMode::from_env()?;
     let planner = platform_api::planner_from_env()?;
@@ -74,7 +124,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let startup = async {
         let database = Postgres::connect(&config.database)
             .await
-            .map_err(|_| "PostgreSQL connection failed")?;
+            .map_err(|_| "PostgreSQL connection failed")?
+            .with_metrics(metrics);
         database
             .migrate()
             .await
@@ -97,6 +148,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     };
 
+    metrics.observe_process("api");
+    metrics.initialize_api();
+    let sampling = sample_state(&database, telemetry);
     tracing::info!(address = %listener.local_addr()?, "API listening");
     let (drain, drained) = oneshot::channel();
     let server = axum::serve(
@@ -119,6 +173,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
         result = &mut server => result?,
         () = shutdown.received() => {
             tracing::info!("shutdown requested");
+            if let Some(sampling) = &sampling {
+                sampling.abort();
+            }
             let _ = drain.send(());
             timeout(config.shutdown_timeout, async {
                 (&mut server).await?;

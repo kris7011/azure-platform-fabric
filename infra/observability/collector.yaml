@@ -1,0 +1,73 @@
+# The only ingestion point. It is reachable on the internal ingest network and publishes no host port.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+        max_recv_msg_size_mib: 4
+        max_concurrent_streams: 16
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 160
+    spike_limit_mib: 32
+  # A second boundary behind the application's own choice of attributes.
+  transform/allowed_attributes:
+    error_mode: propagate
+    trace_statements:
+      - context: resource
+        statements:
+          - keep_keys(resource.attributes, ["service.namespace", "service.name", "service.version", "service.instance.id"])
+      - context: span
+        statements:
+          - keep_keys(span.attributes, ["busy_ns", "idle_ns", "command", "correlation_id", "method", "route", "event_type", "operation", "job_id", "generation", "worker_id", "fabric.attempt.result", "messaging.batch.message_count"])
+    metric_statements:
+      - context: resource
+        statements:
+          - keep_keys(resource.attributes, ["service.namespace", "service.name", "service.version", "service.instance.id"])
+  batch:
+    timeout: 1s
+    send_batch_size: 512
+    send_batch_max_size: 1024
+
+exporters:
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    # A stopped process disappears instead of reporting its last values for minutes.
+    metric_expiration: 20s
+  otlp_grpc/tempo:
+    endpoint: tempo:4317
+    timeout: 5s
+    tls:
+      insecure: true
+    sending_queue:
+      queue_size: 256
+    retry_on_failure:
+      max_elapsed_time: 30s
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+service:
+  extensions: [health_check]
+  telemetry:
+    logs:
+      level: warn
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/allowed_attributes, batch]
+      exporters: [otlp_grpc/tempo]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/allowed_attributes, batch]
+      exporters: [prometheus]

@@ -215,12 +215,22 @@ impl GovernanceTransaction for PostgresPlanning {
     }
 
     async fn record(&mut self, evidence: &Evidence) -> Result<(), PlanError> {
-        Ok(insert_evidence(&mut self.tx, evidence).await?)
+        let recorded = insert_evidence(&mut self.tx, evidence).await;
+        if let Err(error) = &recorded {
+            self.metrics.evidence_failure(error.reason());
+        }
+        Ok(recorded?)
     }
 
     async fn collect_evidence(&mut self) -> Result<(), PlanError> {
         let workload = self.workload.clone();
-        collect(&mut self.tx, &workload).await
+        let collected = collect(&mut self.tx, &workload).await;
+        if let Err(error) = &collected {
+            let conflict = matches!(error, PlanError::EvidenceIntegrity);
+            let reason = if conflict { "conflict" } else { "storage" };
+            self.metrics.evidence_failure(reason);
+        }
+        collected
     }
 }
 

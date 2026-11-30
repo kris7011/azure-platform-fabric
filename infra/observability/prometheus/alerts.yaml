@@ -1,0 +1,147 @@
+# Local rules without a notification channel. Thresholds are starting points for this workload model.
+groups:
+  - name: fabric-telemetry
+    rules:
+      # Missing telemetry is not a statement about the service in either direction.
+      - alert: FabricTelemetryCollectorUnavailable
+        expr: up{job="otel-collector"} == 0 or absent(up{job="otel-collector"})
+        for: 30s
+        labels: {severity: warning}
+        annotations:
+          summary: The telemetry collector cannot be scraped. Service state is unknown.
+          runbook: docs/runbooks/collector-outage.md
+      - alert: FabricTraceBackendUnavailable
+        expr: up{job="tempo"} == 0 or absent(up{job="tempo"})
+        for: 2m
+        labels: {severity: info}
+        annotations:
+          summary: Tempo cannot be scraped. New traces may be lost.
+          runbook: docs/runbooks/collector-outage.md
+      - alert: FabricDurableStateUnknown
+        expr: count(fabric_process_up{role="api"}) > 0 unless on () max(fabric_execution_outbox_pending)
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: The API exports telemetry but has no recent sample of durable state.
+          runbook: docs/runbooks/database-outage.md
+
+  - name: fabric-availability
+    rules:
+      - alert: FabricApiUnavailable
+        expr: absent(fabric_process_up{role="api"}) and on () up{job="otel-collector"} == 1
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: The collector is healthy and no API process reports to it.
+          runbook: docs/runbooks/api-incidents.md#api-unavailable
+      - alert: FabricWorkerUnavailable
+        expr: absent(fabric_process_up{role="worker"}) and on () up{job="otel-collector"} == 1
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: The collector is healthy and no worker process reports to it.
+          runbook: docs/runbooks/worker-recovery.md
+      - alert: FabricDatabaseUnavailable
+        expr: fabric:database_available:min == 0
+        for: 30s
+        keep_firing_for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: An API process cannot read durable state from PostgreSQL.
+          runbook: docs/runbooks/database-outage.md
+      - alert: FabricWorkerStorageUnavailable
+        expr: min(fabric_worker_storage_available) == 0
+        for: 30s
+        keep_firing_for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: A worker cannot reach its storage, so work waits or leases expire.
+          runbook: docs/runbooks/database-outage.md
+      - alert: FabricServerErrorRate
+        expr: fabric:http_server_error_ratio:rate5m > 0.05
+        for: 2m
+        keep_firing_for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: More than 5 percent of eligible requests failed over 5 minutes.
+          runbook: docs/runbooks/api-incidents.md#elevated-server-errors
+      - alert: FabricHighLatency
+        expr: fabric:http_latency_seconds:p95_5m > 0.3
+        for: 5m
+        keep_firing_for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: The 95th percentile of successful requests exceeds 300 ms.
+          runbook: docs/runbooks/api-incidents.md#high-latency
+
+  - name: fabric-execution
+    rules:
+      - alert: FabricQueueBacklog
+        expr: fabric:outbox_pending:max + on () fabric:jobs:max{state="pending"} > 100
+        for: 5m
+        keep_firing_for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: More than 100 messages and pending jobs have waited for 5 minutes.
+          runbook: docs/runbooks/queue-backlog.md
+      - alert: FabricOldWaitingWork
+        expr: max(fabric:oldest_age_seconds:max) > 60
+        for: 1m
+        keep_firing_for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: The oldest due work has waited longer than 60 seconds.
+          runbook: docs/runbooks/queue-backlog.md
+      - alert: FabricDeadLetters
+        expr: sum(increase(fabric_execution_completed_total{outcome="dead_lettered"}[15m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: A logical execution exhausted its attempts or cannot succeed.
+          runbook: docs/runbooks/dead-letter-recovery.md
+      - alert: FabricProjectionInconsistent
+        expr: sum(fabric:projection_discrepancies:max) > 0
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: A stored projection differs from the durable event head of its stream.
+          runbook: docs/runbooks/backup-and-restore.md#projection-differs-from-history
+
+  - name: fabric-governance
+    rules:
+      - alert: FabricEvidenceFailure
+        expr: sum by (reason) (increase(fabric_evidence_failures_total[15m])) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: Audit evidence could not be recorded or did not match its digests.
+          runbook: docs/runbooks/evidence-export.md
+      - alert: FabricOperationFailed
+        expr: sum by (operation, outcome) (increase(fabric:operations:max{outcome=~"failed|reconciliation_failed"}[15m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: An administrative operation failed or its totals did not reconcile.
+          runbook: docs/runbooks/cost-reconciliation.md
+
+  # A long window proves significance and a short one proves that the problem continues.
+  - name: fabric-slo-burn
+    rules:
+      - alert: FabricErrorBudgetBurn
+        expr: slo:burn_rate:1h > 14.4 and on (slo) slo:burn_rate:5m > 14.4
+        for: 2m
+        labels: {severity: critical, pace: fast}
+        annotations:
+          summary: '{{ $labels.slo }} consumes a 30 day budget in about two days.'
+          runbook: docs/runbooks/slo-burn-rate.md
+      - alert: FabricErrorBudgetBurn
+        expr: slo:burn_rate:6h > 6 and on (slo) slo:burn_rate:30m > 6
+        for: 15m
+        labels: {severity: warning, pace: medium}
+        annotations:
+          summary: '{{ $labels.slo }} consumes a 30 day budget in about five days.'
+          runbook: docs/runbooks/slo-burn-rate.md
+      - alert: FabricErrorBudgetBurn
+        expr: slo:burn_rate:3d > 1 and on (slo) slo:burn_rate:6h > 1
+        for: 1h
+        labels: {severity: info, pace: slow}
+        annotations:
+          summary: '{{ $labels.slo }} consumes its budget faster than the objective allows.'
+          runbook: docs/runbooks/slo-burn-rate.md

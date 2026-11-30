@@ -17,8 +17,8 @@ use platform_application::{
     execution::queries::PageSize,
     finops::{BudgetQuery, CostQuery, FinOpsReader},
     governance::{
-        Bundle, ExceptionRecord, ExceptionRequest, GovernanceReader, Governor, MAX_BUNDLE_BYTES,
-        Page, StatusName,
+        Bundle, ExceptionRecord, ExceptionRequest, GateDecision, GovernanceReader, Governor,
+        MAX_BUNDLE_BYTES, Page, StatusName,
     },
     planning::{PlanError, Planning},
 };
@@ -27,7 +27,7 @@ use platform_domain::{
     finops::BillingPeriod,
     governance::{Decision, ExceptionStatus, Review},
 };
-use platform_infrastructure::postgres::Postgres;
+use platform_infrastructure::{postgres::Postgres, telemetry::metrics::GovernanceOperation};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -36,7 +36,7 @@ use crate::{
     AppState, auth,
     correlation::CorrelationId,
     error::{ApiError, ErrorKind},
-    planning::{self, NO_STORE, approval_id as record_id, caller},
+    planning::{self, NO_STORE, approval_id as record_id, caller, observed},
 };
 
 /// Planning without an explicit mode is a startup error, so omitting a variable cannot turn
@@ -225,10 +225,15 @@ async fn evaluate(
     let Path((name, plan)) = path.map_err(|_| id.error(ErrorKind::InvalidGovernanceRequest))?;
     let name = auth::workload_name(name, id)?;
     planning::plan_id(&plan, id)?;
-    let evaluation = service
-        .evaluate(&name, caller(principal, id), &plan)
-        .await
-        .map_err(fail(id))?;
+    let evaluation = observed(
+        &state,
+        GovernanceOperation::PolicyEvaluate,
+        service.evaluate(&name, caller(principal, id), &plan),
+    )
+    .await
+    .map_err(fail(id))?;
+    let allowed = evaluation.decision == GateDecision::Allowed;
+    state.database.metrics().decision(allowed);
     Ok((StatusCode::CREATED, NO_STORE, Json(evaluation)))
 }
 
@@ -289,10 +294,14 @@ async fn request_exception(
     let name = name(path, id)?;
     let request = planning::json(body, id)?;
     planning::plan_id(&request.plan_id, id)?;
-    let exception = service
-        .request_exception(&name, caller(principal, id), request)
-        .await
-        .map_err(fail(id))?;
+    let exception = observed(
+        &state,
+        GovernanceOperation::ExceptionRequest,
+        service.request_exception(&name, caller(principal, id), request),
+    )
+    .await
+    .map_err(fail(id))?;
+    state.database.metrics().exception_transition("requested");
     Ok((StatusCode::CREATED, NO_STORE, Json(exception)))
 }
 
@@ -359,21 +368,22 @@ async fn decide(
     let (service, principal) = service(&state, &actor, Permission::ExceptionApprover, id)?;
     let (name, record) = record(path, id)?;
     let request = planning::json(body, id)?;
-    let decision = match request.decision {
-        DecisionName::Approve => Decision::Approve,
-        DecisionName::Reject => Decision::Reject,
-        DecisionName::Revoke => Decision::Revoke,
+    let (decision, transition) = match request.decision {
+        DecisionName::Approve => (Decision::Approve, "approved"),
+        DecisionName::Reject => (Decision::Reject, "rejected"),
+        DecisionName::Revoke => (Decision::Revoke, "revoked"),
     };
-    let (record, status) = service
-        .decide_exception(
-            &name,
-            caller(principal, id),
-            record,
-            decision,
-            &request.reason,
-        )
+    let decide = service.decide_exception(
+        &name,
+        caller(principal, id),
+        record,
+        decision,
+        &request.reason,
+    );
+    let (record, status) = observed(&state, GovernanceOperation::ExceptionDecide, decide)
         .await
         .map_err(fail(id))?;
+    state.database.metrics().exception_transition(transition);
     Ok((NO_STORE, Json(render_exception(&record, status))))
 }
 

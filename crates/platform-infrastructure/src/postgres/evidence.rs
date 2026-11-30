@@ -28,6 +28,15 @@ pub(super) enum RecordError {
     Storage(sqlx::Error),
 }
 
+impl RecordError {
+    pub(super) fn reason(&self) -> &'static str {
+        match self {
+            Self::Conflict => "conflict",
+            Self::Storage(_) => "storage",
+        }
+    }
+}
+
 impl From<sqlx::Error> for RecordError {
     fn from(error: sqlx::Error) -> Self {
         Self::Storage(error)
@@ -256,7 +265,7 @@ async fn approvals(
 }
 
 #[derive(FromRow)]
-struct EvidenceRow {
+pub(super) struct EvidenceRow {
     sequence: i64,
     evidence_id: String,
     schema_version: String,
@@ -276,7 +285,11 @@ struct EvidenceRow {
 }
 
 impl EvidenceRow {
-    fn decode(self) -> Result<EvidenceEntry, PlanError> {
+    pub(super) fn sequence(&self) -> i64 {
+        self.sequence
+    }
+
+    pub(super) fn decode(self) -> Result<EvidenceEntry, PlanError> {
         let kind = EvidenceKind::parse(&self.kind).ok_or(PlanError::EvidenceIntegrity)?;
         let actor = self.actor_tenant.zip(self.actor_object);
         let source = EvidenceSource {
@@ -334,7 +347,7 @@ impl EvidenceReader for Postgres {
         .await
         .map_err(PlanError::storage)?
         .into_iter()
-        .map(EvidenceRow::decode)
+        .map(|row| row.decode().inspect_err(|_| self.metrics.evidence_failure("integrity")))
         .collect()
     }
 }

@@ -6,6 +6,8 @@ cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace --all-features
 cargo build --locked --workspace --release
 pwsh -NoProfile -File scripts/check-boundaries.ps1
+node --test scripts/tests/recovery.test.mjs
+node scripts/validate-observability.mjs
 
 export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
 export POSTGRES_PORT=55432
@@ -17,6 +19,7 @@ cleanup() {
 }
 trap cleanup EXIT
 docker compose --profile worker config --quiet
+GRAFANA_ADMIN_PASSWORD=unused docker compose -f compose.yaml -f compose.observability.yaml --profile worker config --quiet
 "${compose[@]}" config --quiet
 "${compose[@]}" up --build --detach --wait --wait-timeout 90 db
 cargo test --locked --workspace --all-features -- --ignored

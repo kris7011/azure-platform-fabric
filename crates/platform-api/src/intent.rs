@@ -13,9 +13,10 @@ use platform_application::{
 };
 use platform_domain::{EventKind, Manifest, Workload};
 use serde::{Deserialize, Serialize};
+use tracing::Instrument;
 
 use crate::{
-    AppState, WorkloadResponse, auth,
+    AppState, WorkloadResponse, auth, command_span,
     correlation::{CorrelationId, hyphenated_uuid, single_header},
     error::{ApiError, ErrorKind},
     manifest,
@@ -149,10 +150,12 @@ pub(super) async fn submit(
         return Err(id.error(ErrorKind::InvalidExpectedVersion));
     }
     let (manifest, identity) = parse_command(request, id).await?;
-    let outcome = auth::workload_writer(&state, &actor, &manifest.workload.owner, id)?
+    let result = auth::workload_writer(&state, &actor, &manifest.workload.owner, id)?
         .submit(manifest, identity)
-        .await
-        .map_err(|error| id.error(error.into()))?;
+        .instrument(command_span("submit"))
+        .await;
+    state.database.metrics().command("submit", &result);
+    let outcome = result.map_err(|error| id.error(error.into()))?;
     command_response(outcome, StatusCode::CREATED, id)
 }
 
@@ -168,10 +171,12 @@ pub(super) async fn update(
     let version = expected_version(request.headers())
         .ok_or_else(|| id.error(ErrorKind::InvalidExpectedVersion))?;
     let (manifest, identity) = parse_command(request, id).await?;
-    let outcome = auth::workload_writer(&state, &actor, &manifest.workload.owner, id)?
+    let result = auth::workload_writer(&state, &actor, &manifest.workload.owner, id)?
         .update(name, manifest, version, identity)
-        .await
-        .map_err(|error| id.error(error.into()))?;
+        .instrument(command_span("update"))
+        .await;
+    state.database.metrics().command("update", &result);
+    let outcome = result.map_err(|error| id.error(error.into()))?;
     command_response(outcome, StatusCode::OK, id)
 }
 

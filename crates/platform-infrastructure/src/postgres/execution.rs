@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use platform_application::execution::{
     ClaimedJob, DesiredSpec, ExecutionError, ExecutionStore, HANDLER_VERSION, Lease,
@@ -9,9 +9,14 @@ use platform_domain::{
     execution::{Failure, JobState},
 };
 use sqlx::{FromRow, PgConnection};
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 use uuid::Uuid;
 
 use super::{Postgres, events::EventRow};
+use crate::telemetry::{
+    metrics::AttemptResult,
+    trace::{Origin, record_dispatch},
+};
 
 pub(super) fn storage(error: sqlx::Error) -> ExecutionError {
     let transient = match &error {
@@ -43,6 +48,16 @@ struct LockedJob {
     max_attempts: i16,
 }
 
+#[derive(FromRow)]
+struct ClaimSource {
+    source_event_id: Uuid,
+    correlation_id: Uuid,
+    message_type: String,
+    schema_version: i16,
+    traceparent: Option<String>,
+    waited: f64,
+}
+
 impl LockedJob {
     fn attempts_in_cycle(&self) -> i64 {
         self.attempt_count - (self.attempt_limit - i64::from(self.max_attempts))
@@ -66,8 +81,9 @@ impl Postgres {
     }
 
     async fn dispatch_batch(&self, max_attempts: i16, repair: bool) -> Result<u64, ExecutionError> {
+        let (start, started_at) = (Instant::now(), SystemTime::now());
         // One statement locks outbox rows, materializes their jobs and marks them dispatched.
-        let result = sqlx::query(
+        let result: Result<Vec<Option<String>>, _> = sqlx::query_scalar(
             "WITH batch AS MATERIALIZED (
                  SELECT o.message_id FROM execution_outbox o
                  WHERE (NOT $2 AND o.dispatched_at IS NULL)
@@ -79,9 +95,151 @@ impl Postgres {
                  SELECT message_id, $1::smallint, $1::smallint FROM batch ON CONFLICT (job_id) DO NOTHING
              )
              UPDATE execution_outbox o SET dispatched_at = COALESCE(o.dispatched_at, clock_timestamp())
-             FROM batch WHERE o.message_id = batch.message_id",
-        ).bind(max_attempts).bind(repair).execute(&self.pool).await.map_err(storage)?;
-        Ok(result.rows_affected())
+             FROM batch WHERE o.message_id = batch.message_id RETURNING o.traceparent",
+        ).bind(max_attempts).bind(repair).fetch_all(&self.pool).await;
+        self.metrics.storage("dispatch", start, result.is_ok());
+        let messages = result.map_err(storage)?;
+        if !messages.is_empty() {
+            self.metrics.dispatched(messages.len() as u64);
+            record_dispatch(started_at, &messages);
+        }
+        Ok(messages.len() as u64)
+    }
+
+    /// Claims a job together with its relation to the trace that enqueued it.
+    pub async fn claim_traced(
+        &self,
+        worker: Uuid,
+        lease_for: Duration,
+    ) -> Result<Option<(ClaimedJob, Origin)>, ExecutionError> {
+        let start = Instant::now();
+        let result = self.try_claim(worker, lease_for).await;
+        self.metrics.storage("claim", start, result.is_ok());
+        result
+    }
+
+    async fn try_claim(
+        &self,
+        worker: Uuid,
+        lease_for: Duration,
+    ) -> Result<Option<(ClaimedJob, Origin)>, ExecutionError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let candidate: Option<(Uuid, String)> = sqlx::query_as(
+            "SELECT job_id, state FROM execution_jobs WHERE state IN ('pending', 'retry_scheduled')
+             AND eligible_at <= statement_timestamp() AND attempt_count < attempt_limit
+             ORDER BY eligible_at, job_id LIMIT 1 FOR UPDATE SKIP LOCKED",
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(storage)?;
+        let Some((job_id, state)) = candidate else {
+            return Ok(None);
+        };
+        let target = JobState::parse(&state)
+            .ok_or(ExecutionError::Invariant)?
+            .claim()
+            .map_err(|_| ExecutionError::Invariant)?;
+        let (generation, first_budget): (i64, bool) = sqlx::query_as(
+            "UPDATE execution_jobs SET state = $4, attempt_count = attempt_count + 1, lease_owner = $2,
+                 lease_expires_at = clock_timestamp() + $3::bigint * interval '1 millisecond',
+                 updated_at = clock_timestamp(), error_class = NULL WHERE job_id = $1 RETURNING attempt_count, attempt_limit = max_attempts",
+        ).bind(job_id).bind(worker).bind(lease_for.as_millis() as i64).bind(target.as_str())
+            .fetch_one(&mut *tx).await.map_err(storage)?;
+        sqlx::query(
+            "INSERT INTO execution_attempts (job_id, generation, worker_id) VALUES ($1, $2, $3)",
+        )
+        .bind(job_id)
+        .bind(generation)
+        .bind(worker)
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+        let source: ClaimSource = sqlx::query_as(
+            "SELECT s.source_event_id, s.correlation_id, s.message_type, s.schema_version, o.traceparent,
+                 GREATEST(extract(epoch FROM clock_timestamp() - o.created_at), 0)::float8 AS waited
+             FROM execution_job_status s JOIN execution_outbox o ON o.message_id = s.job_id
+             WHERE s.job_id = $1",
+        ).bind(job_id).fetch_one(&mut *tx).await.map_err(storage)?;
+        let intent = if source.message_type == RECONCILE_WORKLOAD
+            && source.schema_version == HANDLER_VERSION
+        {
+            let row: EventRow = sqlx::query_as("SELECT * FROM workload_events WHERE event_id = $1")
+                .bind(source.source_event_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(storage)?;
+            row.decode()
+                .map_err(|_| Failure::InvalidIntent)
+                .and_then(|record| {
+                    let environment = record.event.environment().ok_or(Failure::InvalidIntent)?;
+                    Ok(Manifest {
+                        workload: Workload {
+                            name: record.stream_id,
+                            owner: record.event.owner().clone(),
+                        },
+                        environment,
+                    })
+                })
+        } else {
+            Err(Failure::UnsupportedHandler)
+        };
+        tx.commit().await.map_err(storage)?;
+        if generation == 1 {
+            self.metrics
+                .first_start(Duration::try_from_secs_f64(source.waited).unwrap_or_default());
+        }
+        let job = ClaimedJob {
+            lease: Lease {
+                job_id,
+                worker_id: worker,
+                generation,
+            },
+            correlation_id: source.correlation_id,
+            intent,
+        };
+        Ok(Some((
+            job,
+            Origin::new(source.traceparent.as_deref(), first_budget),
+        )))
+    }
+
+    async fn try_renew(&self, lease: Lease, lease_for: Duration) -> Result<bool, ExecutionError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        if lock_owned(&mut tx, lease).await?.is_none() {
+            return Ok(false);
+        }
+        sqlx::query("UPDATE execution_jobs SET lease_expires_at = clock_timestamp() + $2::bigint * interval '1 millisecond', updated_at = clock_timestamp() WHERE job_id = $1")
+            .bind(lease.job_id).bind(lease_for.as_millis() as i64).execute(&mut *tx).await.map_err(storage)?;
+        tx.commit().await.map_err(storage)?;
+        Ok(true)
+    }
+
+    async fn try_settle(
+        &self,
+        lease: Lease,
+        outcome: Result<DesiredSpec, Failure>,
+        policy: RetryPolicy,
+    ) -> Result<AttemptResult, ExecutionError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let Some(job) = lock_owned(&mut tx, lease).await? else {
+            return Ok(AttemptResult::Fenced);
+        };
+        let result = match outcome {
+            Ok(effect) => {
+                let applied = apply_effect(&mut tx, lease.job_id, effect).await?;
+                let target = JobState::Running
+                    .complete()
+                    .map_err(|_| ExecutionError::Invariant)?;
+                finish_attempt(&mut tx, &job, target, None, 0).await?;
+                applied
+            }
+            Err(failure) => {
+                let state = fail_attempt(&mut tx, &job, failure, policy).await?;
+                AttemptResult::of_state(state).ok_or(ExecutionError::Invariant)?
+            }
+        };
+        tx.commit().await.map_err(storage)?;
+        Ok(result)
     }
 }
 
@@ -148,7 +306,7 @@ async fn fail_attempt(
     job: &LockedJob,
     failure: Failure,
     policy: RetryPolicy,
-) -> Result<(), ExecutionError> {
+) -> Result<JobState, ExecutionError> {
     let target = JobState::Running
         .fail(failure, job.attempt_count < job.attempt_limit)
         .map_err(|_| ExecutionError::Invariant)?;
@@ -159,14 +317,15 @@ async fn fail_attempt(
         Some(failure),
         policy.delay_ms(job.job_id, job.attempts_in_cycle()),
     )
-    .await
+    .await?;
+    Ok(target)
 }
 
 async fn apply_effect(
     connection: &mut PgConnection,
     job_id: Uuid,
     spec: DesiredSpec,
-) -> Result<(), ExecutionError> {
+) -> Result<AttemptResult, ExecutionError> {
     let applied = sqlx::query(
         "INSERT INTO workload_desired_state (stream_id, stream_version, job_id)
          SELECT e.stream_id, e.stream_version, o.message_id
@@ -178,7 +337,11 @@ async fn apply_effect(
         .bind(job_id).bind(spec.owner.as_str()).bind(spec.environment.as_str())
         .bind(if applied { "applied" } else { "superseded" })
         .execute(connection).await.map_err(storage)?;
-    Ok(())
+    Ok(if applied {
+        AttemptResult::Applied
+    } else {
+        AttemptResult::Superseded
+    })
 }
 
 impl ExecutionStore for Postgres {
@@ -200,10 +363,14 @@ impl ExecutionStore for Postgres {
         .fetch_all(&mut *tx)
         .await
         .map_err(storage)?;
+        let mut states = Vec::with_capacity(expired.len());
         for job in &expired {
-            fail_attempt(&mut tx, job, Failure::LeaseExpired, policy).await?;
+            states.push(fail_attempt(&mut tx, job, Failure::LeaseExpired, policy).await?);
         }
         tx.commit().await.map_err(storage)?;
+        for state in states {
+            self.metrics.recovered(state);
+        }
         Ok(expired.len() as u64)
     }
 
@@ -231,82 +398,20 @@ impl ExecutionStore for Postgres {
         worker: Uuid,
         lease_for: Duration,
     ) -> Result<Option<ClaimedJob>, ExecutionError> {
-        let mut tx = self.pool.begin().await.map_err(storage)?;
-        let candidate: Option<(Uuid, String)> = sqlx::query_as(
-            "SELECT job_id, state FROM execution_jobs WHERE state IN ('pending', 'retry_scheduled')
-             AND eligible_at <= statement_timestamp() AND attempt_count < attempt_limit
-             ORDER BY eligible_at, job_id LIMIT 1 FOR UPDATE SKIP LOCKED",
-        )
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(storage)?;
-        let Some((job_id, state)) = candidate else {
-            return Ok(None);
-        };
-        let target = JobState::parse(&state)
-            .ok_or(ExecutionError::Invariant)?
-            .claim()
-            .map_err(|_| ExecutionError::Invariant)?;
-        let generation: i64 = sqlx::query_scalar(
-            "UPDATE execution_jobs SET state = $4, attempt_count = attempt_count + 1, lease_owner = $2,
-                 lease_expires_at = clock_timestamp() + $3::bigint * interval '1 millisecond',
-                 updated_at = clock_timestamp(), error_class = NULL WHERE job_id = $1 RETURNING attempt_count",
-        ).bind(job_id).bind(worker).bind(lease_for.as_millis() as i64).bind(target.as_str())
-            .fetch_one(&mut *tx).await.map_err(storage)?;
-        sqlx::query(
-            "INSERT INTO execution_attempts (job_id, generation, worker_id) VALUES ($1, $2, $3)",
-        )
-        .bind(job_id)
-        .bind(generation)
-        .bind(worker)
-        .execute(&mut *tx)
-        .await
-        .map_err(storage)?;
-        let (event_id, correlation_id, handler, schema): (Uuid, Uuid, String, i16) = sqlx::query_as(
-            "SELECT source_event_id, correlation_id, message_type, schema_version FROM execution_job_status WHERE job_id = $1",
-        ).bind(job_id).fetch_one(&mut *tx).await.map_err(storage)?;
-        let intent = if handler == RECONCILE_WORKLOAD && schema == HANDLER_VERSION {
-            let row: EventRow = sqlx::query_as("SELECT * FROM workload_events WHERE event_id = $1")
-                .bind(event_id)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(storage)?;
-            row.decode()
-                .map_err(|_| Failure::InvalidIntent)
-                .and_then(|record| {
-                    let environment = record.event.environment().ok_or(Failure::InvalidIntent)?;
-                    Ok(Manifest {
-                        workload: Workload {
-                            name: record.stream_id,
-                            owner: record.event.owner().clone(),
-                        },
-                        environment,
-                    })
-                })
-        } else {
-            Err(Failure::UnsupportedHandler)
-        };
-        tx.commit().await.map_err(storage)?;
-        Ok(Some(ClaimedJob {
-            lease: Lease {
-                job_id,
-                worker_id: worker,
-                generation,
-            },
-            correlation_id,
-            intent,
-        }))
+        let claimed = self.claim_traced(worker, lease_for).await?;
+        Ok(claimed.map(|(job, _)| job))
     }
 
     async fn renew(&self, lease: Lease, lease_for: Duration) -> Result<bool, ExecutionError> {
-        let mut tx = self.pool.begin().await.map_err(storage)?;
-        if lock_owned(&mut tx, lease).await?.is_none() {
-            return Ok(false);
-        }
-        sqlx::query("UPDATE execution_jobs SET lease_expires_at = clock_timestamp() + $2::bigint * interval '1 millisecond', updated_at = clock_timestamp() WHERE job_id = $1")
-            .bind(lease.job_id).bind(lease_for.as_millis() as i64).execute(&mut *tx).await.map_err(storage)?;
-        tx.commit().await.map_err(storage)?;
-        Ok(true)
+        let start = Instant::now();
+        let result = self.try_renew(lease, lease_for).await;
+        self.metrics.storage("renew", start, result.is_ok());
+        self.metrics.renewal(match &result {
+            Ok(true) => "renewed",
+            Ok(false) => "lost",
+            Err(_) => "failed",
+        });
+        result
     }
 
     async fn settle(
@@ -315,22 +420,15 @@ impl ExecutionStore for Postgres {
         outcome: Result<DesiredSpec, Failure>,
         policy: RetryPolicy,
     ) -> Result<bool, ExecutionError> {
-        let mut tx = self.pool.begin().await.map_err(storage)?;
-        let Some(job) = lock_owned(&mut tx, lease).await? else {
-            return Ok(false);
-        };
-        match outcome {
-            Ok(effect) => {
-                apply_effect(&mut tx, lease.job_id, effect).await?;
-                let target = JobState::Running
-                    .complete()
-                    .map_err(|_| ExecutionError::Invariant)?;
-                finish_attempt(&mut tx, &job, target, None, 0).await?;
-            }
-            Err(failure) => fail_attempt(&mut tx, &job, failure, policy).await?,
-        }
-        tx.commit().await.map_err(storage)?;
-        Ok(true)
+        let start = Instant::now();
+        let result = self.try_settle(lease, outcome, policy).await;
+        self.metrics.storage("settle", start, result.is_ok());
+        // The result is known only after the commit, a refused lease or a failed transaction.
+        let recorded = result.as_ref().copied();
+        let recorded = recorded.unwrap_or(AttemptResult::CommitFailed);
+        self.metrics.attempt(recorded);
+        tracing::Span::current().set_attribute("fabric.attempt.result", recorded.as_str());
+        result.map(|result| result != AttemptResult::Fenced)
     }
 
     async fn requeue(&self, job_id: Uuid) -> Result<bool, ExecutionError> {

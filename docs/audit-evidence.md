@@ -36,7 +36,7 @@ flowchart TD
 
 | Source class | Kinds |
 | --- | --- |
-| `local_observed` | Events, receipts, plans, approvals, exceptions, bundle activation |
+| `local_observed` | Events, receipts, plans, approvals, exceptions, bundle activation, and since Phase 6 [backup verifications, restore verifications and recovery drills](recovery.md#evidence) |
 | `offline_evaluation` | Policy evaluations |
 | `synthetic_fixture` | Cost datasets, allocation runs, workload allocations, budget evaluations |
 | `provider_observed` | Reserved. No kind maps to it, and a database check rejects it. |

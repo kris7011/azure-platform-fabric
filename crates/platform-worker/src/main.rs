@@ -1,12 +1,17 @@
-use std::{error::Error, process::ExitCode};
+use std::{
+    error::Error,
+    process::ExitCode,
+    time::{Duration, Instant},
+};
 
 use platform_application::execution::{
     ClaimedJob, ExecutionHandler, ExecutionStore, LocalReconcile, reconcile,
 };
 use platform_infrastructure::{
-    config::{WorkerConfig, log_filter},
-    postgres::Postgres,
-    runtime::{ShutdownSignal, init_logging},
+    config::WorkerConfig,
+    postgres::{Operation, OperationOutcome, Postgres},
+    runtime::{ShutdownSignal, init_observability},
+    telemetry::{SHUTDOWN_LIMIT, TRACE_TARGET, metrics::Metrics},
 };
 use tokio::{
     task::JoinSet,
@@ -17,15 +22,16 @@ use uuid::Uuid;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let filter = match log_filter() {
-        Ok(filter) => filter,
+    let (telemetry, _) = match init_observability("platform-worker") {
+        Ok(started) => started,
         Err(error) => {
             eprintln!("{error}");
             return ExitCode::FAILURE;
         }
     };
-    init_logging(filter);
-    match run().await {
+    let result = run(telemetry.metrics()).await;
+    telemetry.shutdown(SHUTDOWN_LIMIT).await;
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "worker exited");
@@ -34,14 +40,15 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run() -> Result<(), Box<dyn Error>> {
+async fn run(metrics: &Metrics) -> Result<(), Box<dyn Error>> {
     let config = WorkerConfig::from_env()?;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let mut shutdown = ShutdownSignal::register()?;
     let startup = async {
         let database = Postgres::connect(&config.database)
             .await
-            .map_err(|_| "PostgreSQL connection failed")?;
+            .map_err(|_| "PostgreSQL connection failed")?
+            .with_metrics(metrics);
         if !database.has_execution_schema().await.unwrap_or(false) {
             return Err(
                 "compatible execution schema is unavailable; start the API to apply migrations",
@@ -55,7 +62,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
         result = startup => result?,
     };
     match args.as_slice() {
-        [] => serve(database, &config, shutdown).await,
+        [] => {
+            metrics.observe_process("worker");
+            metrics.initialize_worker();
+            serve(database, &config, shutdown).await
+        }
         [command] if command == "reconcile" => {
             let report = reconcile(&database, config.max_attempts, config.retry).await?;
             println!(
@@ -72,7 +83,17 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 .and_then(|text| Uuid::try_parse(text).ok())
                 .filter(|id| !id.is_nil())
                 .ok_or("provide a hyphenated job UUID")?;
-            if !database.requeue(id).await? {
+            let start = tokio::time::Instant::now();
+            let requeued = database.requeue(id).await;
+            let outcome = match &requeued {
+                Ok(true) => OperationOutcome::Succeeded,
+                Ok(false) => OperationOutcome::Rejected,
+                Err(_) => OperationOutcome::Failed,
+            };
+            database
+                .record_operation(Operation::JobRequeue, &[outcome], start)
+                .await;
+            if !requeued? {
                 return Err("job is missing or is ineligible for requeue".into());
             }
             println!("requeued {id}");
@@ -129,13 +150,22 @@ async fn poll_jobs(database: &Postgres, config: &WorkerConfig, jobs: &mut JoinSe
             database.dispatch(config.max_attempts).await?;
             database.recover_expired(config.retry).await?;
             while jobs.len() < config.concurrency {
-                let Some(job) = database.claim(config.identity, config.lease).await? else { break; };
-                let span = tracing::info_span!("execution.attempt", job_id = %job.lease.job_id,
-                    generation = job.lease.generation, correlation_id = %job.correlation_id, worker_id = %config.identity);
-                jobs.spawn(process(database.clone(), job, config.lease, config.retry).instrument(span));
+                let Some((job, origin)) =
+                    database.claim_traced(config.identity, config.lease).await?
+                else {
+                    break;
+                };
+                let span = origin.attempt_span(&job);
+                jobs.spawn(
+                    process(database.clone(), job, config.lease, config.retry).instrument(span),
+                );
             }
             Ok::<_, platform_application::execution::ExecutionError>(())
-        }.await;
+        }
+        .await;
+        database
+            .metrics()
+            .worker_poll(result.as_ref().err().map(|error| error.failure()));
         match (storage_unavailable, result) {
             (false, Err(error)) => {
                 storage_unavailable = true;
@@ -153,15 +183,35 @@ async fn poll_jobs(database: &Postgres, config: &WorkerConfig, jobs: &mut JoinSe
     }
 }
 
+/// Keeps the in-flight count correct when an attempt returns early, panics or is aborted.
+struct InFlight(Metrics);
+
+impl InFlight {
+    fn enter(metrics: &Metrics) -> Self {
+        metrics.worker_in_flight(1);
+        Self(metrics.clone())
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.worker_in_flight(-1);
+    }
+}
+
 async fn process(
     database: Postgres,
     job: ClaimedJob,
-    lease_for: std::time::Duration,
+    lease_for: Duration,
     retry: platform_application::execution::RetryPolicy,
 ) {
+    let _in_flight = InFlight::enter(database.metrics());
+    let start = Instant::now();
     let mut heartbeat = interval(lease_for / 3);
     heartbeat.tick().await;
-    let effect = LocalReconcile.execute(&job);
+    let effect = LocalReconcile
+        .execute(&job)
+        .instrument(tracing::info_span!(target: TRACE_TARGET, "execution.handle"));
     tokio::pin!(effect);
     let outcome = loop {
         tokio::select! {
@@ -181,7 +231,14 @@ async fn process(
             "execution handler rejected intent"
         );
     }
-    match database.settle(job.lease, outcome, retry).await {
+    let settled = database
+        .settle(job.lease, outcome, retry)
+        .instrument(tracing::info_span!(target: TRACE_TARGET, "execution.settle"))
+        .await;
+    database
+        .metrics()
+        .attempt_duration(start.elapsed(), handled);
+    match settled {
         Ok(true) => tracing::info!("execution attempt recorded"),
         Ok(false) => tracing::info!("execution lease no longer owned"),
         Err(error) => {

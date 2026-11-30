@@ -28,3 +28,18 @@ jobs:
           versionSpec: '24.15.0'
       - bash: bash scripts/ci.sh
         displayName: Run validation
+
+  - job: Observability
+    displayName: Observability and recovery drill
+    timeoutInMinutes: 45
+    steps:
+      - checkout: self
+        persistCredentials: false
+      - task: NodeTool@0
+        inputs:
+          versionSource: spec
+          versionSpec: '24.15.0'
+      - bash: node scripts/phase6-demo.mjs
+        displayName: Run the isolated drill
+        env:
+          CARGO_BUILD_JOBS: '4'

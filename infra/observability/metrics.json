@@ -1,0 +1,237 @@
+{
+  "schema": "platform.fabric/metric-inventory/v1",
+  "resource_labels": {"job": ["azure-platform-fabric/platform-api", "azure-platform-fabric/platform-worker", "azure-platform-fabric/platform-api-admin"], "instance": "one random UUID for each process"},
+  "instruments": {
+    "http.server.request.duration": {"prometheus": "http_server_request_duration_seconds", "type": "histogram", "owner": "api", "aggregate": "sum",
+      "labels": {
+        "http.route": [
+          "/health/live",
+          "/health/ready",
+          "/v1/audit/budgets",
+          "/v1/audit/controls",
+          "/v1/audit/costs",
+          "/v1/audit/evidence",
+          "/v1/jobs/dead-letter",
+          "/v1/jobs/{id}",
+          "/v1/jobs/{id}/attempts",
+          "/v1/teams/{team}/budgets",
+          "/v1/teams/{team}/costs",
+          "/v1/workload-manifests",
+          "/v1/workloads",
+          "/v1/workloads/{name}",
+          "/v1/workloads/{name}/azure-plans",
+          "/v1/workloads/{name}/azure-plans/{plan_id}",
+          "/v1/workloads/{name}/azure-plans/{plan_id}/approvals",
+          "/v1/workloads/{name}/azure-plans/{plan_id}/approvals/{approval_id}",
+          "/v1/workloads/{name}/azure-plans/{plan_id}/approvals/{approval_id}/validate",
+          "/v1/workloads/{name}/azure-plans/{plan_id}/policy-evaluations",
+          "/v1/workloads/{name}/budgets",
+          "/v1/workloads/{name}/costs",
+          "/v1/workloads/{name}/events",
+          "/v1/workloads/{name}/evidence",
+          "/v1/workloads/{name}/execution",
+          "/v1/workloads/{name}/jobs",
+          "/v1/workloads/{name}/manifest",
+          "/v1/workloads/{name}/policy-evaluations",
+          "/v1/workloads/{name}/policy-evaluations/{id}",
+          "/v1/workloads/{name}/policy-exceptions",
+          "/v1/workloads/{name}/policy-exceptions/{id}",
+          "/v1/workloads/{name}/policy-exceptions/{id}/decision",
+          "<unmatched>"
+        ],
+        "outcome": ["success", "client_error", "unauthenticated", "disabled", "server_error", "cancelled"]
+      }},
+    "http.server.active_requests": {"prometheus": "http_server_active_requests", "type": "gauge", "owner": "api", "aggregate": "sum", "labels": {}},
+    "fabric.api.sli.requests": {"prometheus": "fabric_api_sli_requests_total", "type": "counter", "owner": "api", "aggregate": "sum",
+      "labels": {
+        "result": ["good", "bad"],
+        "latency": ["within", "beyond", "any"]
+      }},
+    "fabric.api.readiness.checks": {"prometheus": "fabric_api_readiness_checks_total", "type": "counter", "owner": "api", "aggregate": "sum",
+      "labels": {
+        "outcome": ["ready", "unavailable", "timeout"]
+      }},
+    "fabric.commands": {"prometheus": "fabric_commands_total", "type": "counter", "owner": "api", "aggregate": "sum",
+      "labels": {
+        "command": ["register", "submit", "update"],
+        "outcome": [
+          "accepted",
+          "replayed",
+          "failed",
+          "forbidden",
+          "conflict",
+          "stale_version",
+          "command_id_conflict",
+          "rejected"
+        ]
+      }},
+    "fabric.events.appended": {"prometheus": "fabric_events_appended_total", "type": "counter", "owner": "api", "aggregate": "sum",
+      "labels": {
+        "event_type": ["WorkloadRegistered", "WorkloadManifestSubmitted", "WorkloadManifestUpdated"]
+      }},
+    "fabric.db.operation.duration": {"prometheus": "fabric_db_operation_duration_seconds", "type": "histogram", "owner": "api and worker", "aggregate": "sum",
+      "labels": {
+        "operation": ["ping", "event_append", "dispatch", "claim", "renew", "settle", "state_sample"],
+        "outcome": ["ok", "error"]
+      }},
+    "fabric.db.pool.connections": {"prometheus": "fabric_db_pool_connections", "type": "gauge", "owner": "api and worker", "aggregate": "per instance",
+      "labels": {
+        "state": ["idle", "used", "limit"]
+      }},
+    "fabric.execution.dispatched": {"prometheus": "fabric_execution_dispatched_total", "type": "counter", "owner": "worker", "aggregate": "sum", "labels": {}},
+    "fabric.execution.attempts": {"prometheus": "fabric_execution_attempts_total", "type": "counter", "owner": "worker", "aggregate": "sum",
+      "labels": {
+        "outcome": ["applied", "superseded", "retry_scheduled", "dead_lettered", "fenced", "commit_failed"]
+      }},
+    "fabric.execution.attempt.duration": {"prometheus": "fabric_execution_attempt_duration_seconds", "type": "histogram", "owner": "worker", "aggregate": "sum",
+      "labels": {
+        "handler": ["accepted", "rejected"]
+      }},
+    "fabric.execution.completed": {"prometheus": "fabric_execution_completed_total", "type": "counter", "owner": "worker", "aggregate": "sum",
+      "labels": {
+        "outcome": ["succeeded", "dead_lettered"]
+      }},
+    "fabric.execution.queue.wait": {"prometheus": "fabric_execution_queue_wait_seconds", "type": "histogram", "owner": "worker", "aggregate": "sum", "labels": {}},
+    "fabric.execution.sli.starts": {"prometheus": "fabric_execution_sli_starts_total", "type": "counter", "owner": "worker", "aggregate": "sum",
+      "labels": {
+        "timeliness": ["within", "beyond"]
+      }},
+    "fabric.execution.lease.renewals": {"prometheus": "fabric_execution_lease_renewals_total", "type": "counter", "owner": "worker", "aggregate": "sum",
+      "labels": {
+        "outcome": ["renewed", "lost", "failed"]
+      }},
+    "fabric.execution.lease.recoveries": {"prometheus": "fabric_execution_lease_recoveries_total", "type": "counter", "owner": "worker", "aggregate": "sum",
+      "labels": {
+        "outcome": ["retry_scheduled", "dead_lettered"]
+      }},
+    "fabric.worker.storage.available": {"prometheus": "fabric_worker_storage_available", "type": "gauge", "owner": "worker", "aggregate": "per instance", "labels": {}},
+    "fabric.worker.polls": {"prometheus": "fabric_worker_polls_total", "type": "counter", "owner": "worker", "aggregate": "sum",
+      "labels": {
+        "outcome": ["ok", "failed"]
+      }},
+    "fabric.worker.in_flight": {"prometheus": "fabric_worker_in_flight", "type": "gauge", "owner": "worker", "aggregate": "sum", "labels": {}},
+    "fabric.governance.operations": {"prometheus": "fabric_governance_operations_total", "type": "counter", "owner": "api", "aggregate": "sum",
+      "labels": {
+        "operation": [
+          "plan_create",
+          "policy_evaluate",
+          "exception_request",
+          "exception_decide",
+          "approval_issue",
+          "approval_validate"
+        ],
+        "outcome": [
+          "succeeded",
+          "failed",
+          "invalid",
+          "forbidden",
+          "not_found",
+          "source_not_ready",
+          "stale",
+          "mismatch",
+          "wrong_operation",
+          "expired",
+          "replayed",
+          "disabled",
+          "governance_required",
+          "blocked",
+          "policy_changed",
+          "evaluation_expired",
+          "not_exemptable",
+          "exception_exists",
+          "exception_decided",
+          "exception_inactive",
+          "evidence_integrity"
+        ]
+      }},
+    "fabric.governance.operation.duration": {"prometheus": "fabric_governance_operation_duration_seconds", "type": "histogram", "owner": "api", "aggregate": "sum",
+      "labels": {
+        "operation": [
+          "plan_create",
+          "policy_evaluate",
+          "exception_request",
+          "exception_decide",
+          "approval_issue",
+          "approval_validate"
+        ]
+      }},
+    "fabric.governance.decisions": {"prometheus": "fabric_governance_decisions_total", "type": "counter", "owner": "api", "aggregate": "sum",
+      "labels": {
+        "decision": ["allowed", "blocked"]
+      }},
+    "fabric.governance.exception.transitions": {"prometheus": "fabric_governance_exception_transitions_total", "type": "counter", "owner": "api", "aggregate": "sum",
+      "labels": {
+        "transition": ["requested", "approved", "rejected", "revoked"]
+      }},
+    "fabric.evidence.failures": {"prometheus": "fabric_evidence_failures_total", "type": "counter", "owner": "api", "aggregate": "sum",
+      "labels": {
+        "reason": ["conflict", "integrity", "storage"]
+      }},
+    "fabric.process.up": {"prometheus": "fabric_process_up", "type": "gauge", "owner": "api and worker", "aggregate": "count",
+      "labels": {
+        "role": ["api", "worker"]
+      }},
+    "fabric.database.available": {"prometheus": "fabric_database_available", "type": "gauge", "owner": "api, from PostgreSQL", "aggregate": "min", "labels": {}},
+    "fabric.execution.outbox.pending": {"prometheus": "fabric_execution_outbox_pending", "type": "gauge", "owner": "api, from PostgreSQL", "aggregate": "max", "labels": {}},
+    "fabric.execution.jobs": {"prometheus": "fabric_execution_jobs", "type": "gauge", "owner": "api, from PostgreSQL", "aggregate": "max",
+      "labels": {
+        "state": ["pending", "running", "retry_scheduled", "dead_lettered"]
+      }},
+    "fabric.execution.oldest.age": {"prometheus": "fabric_execution_oldest_age_seconds", "type": "gauge", "owner": "api, from PostgreSQL", "aggregate": "max",
+      "labels": {
+        "queue": ["outbox", "jobs"]
+      }},
+    "fabric.projection.discrepancies": {"prometheus": "fabric_projection_discrepancies", "type": "gauge", "owner": "api, from PostgreSQL", "aggregate": "max",
+      "labels": {
+        "kind": ["missing", "behind", "ahead"]
+      }},
+    "fabric.operations": {"prometheus": "fabric_operations_total", "type": "counter", "owner": "api, from PostgreSQL", "aggregate": "max",
+      "labels": {
+        "operation": [
+          "projection_rebuild",
+          "cost_import",
+          "cost_allocation",
+          "budget_evaluation",
+          "evidence_export",
+          "job_requeue",
+          "integrity_verification",
+          "recovery_record"
+        ],
+        "outcome": [
+          "succeeded",
+          "replayed",
+          "rejected",
+          "conflict",
+          "reconciliation_failed",
+          "failed",
+          "below_thresholds",
+          "threshold_reached",
+          "budget_reached"
+        ]
+      }},
+    "fabric.operations.last.duration": {"prometheus": "fabric_operations_last_duration_seconds", "type": "gauge", "owner": "api, from PostgreSQL", "aggregate": "max",
+      "labels": {
+        "operation": [
+          "projection_rebuild",
+          "cost_import",
+          "cost_allocation",
+          "budget_evaluation",
+          "evidence_export",
+          "job_requeue",
+          "integrity_verification",
+          "recovery_record"
+        ],
+        "outcome": [
+          "succeeded",
+          "replayed",
+          "rejected",
+          "conflict",
+          "reconciliation_failed",
+          "failed",
+          "below_thresholds",
+          "threshold_reached",
+          "budget_reached"
+        ]
+      }}
+  }
+}

@@ -2,3 +2,4 @@
 /.local-tools/
 /.env
 /.env.*
+/backups/

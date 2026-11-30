@@ -1,0 +1,35 @@
+groups:
+  # Every API replica samples the same database. Taking the maximum across replicas keeps one
+  # observation. Adding replicas together would multiply the backlog.
+  - name: fabric-durable-state
+    rules:
+      - record: fabric:database_available:min
+        expr: min(fabric_database_available)
+      - record: fabric:outbox_pending:max
+        expr: max(fabric_execution_outbox_pending)
+      - record: fabric:jobs:max
+        expr: max by (state) (fabric_execution_jobs)
+      - record: fabric:oldest_age_seconds:max
+        expr: max by (queue) (fabric_execution_oldest_age_seconds)
+      - record: fabric:projection_discrepancies:max
+        expr: max by (kind) (fabric_projection_discrepancies)
+      - record: fabric:operations:max
+        expr: max by (operation, outcome) (fabric_operations_total)
+
+  # Work done by each process is added across replicas, after rate() has handled process restarts.
+  - name: fabric-traffic
+    rules:
+      - record: fabric:http_requests:rate5m
+        expr: sum by (outcome) (rate(http_server_request_duration_seconds_count{http_route=~"/v1/.+"}[5m]))
+      - record: fabric:http_latency_seconds:p95_5m
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/v1/.+", outcome="success"}[5m])))
+          and on () sum(increase(http_server_request_duration_seconds_count{http_route=~"/v1/.+", outcome="success"}[5m])) >= 20
+      - record: fabric:execution_attempts:rate5m
+        expr: sum by (outcome) (rate(fabric_execution_attempts_total[5m]))
+      - record: fabric:http_server_error_ratio:rate5m
+        expr: |
+          sum(rate(fabric_api_sli_requests_total{result="bad"}[5m])) / sum(rate(fabric_api_sli_requests_total[5m]))
+          and on () sum(increase(fabric_api_sli_requests_total[5m])) >= 20
+      - record: fabric:db_errors:rate5m
+        expr: sum by (operation) (rate(fabric_db_operation_duration_seconds_count{outcome="error"}[5m]))

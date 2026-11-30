@@ -31,6 +31,20 @@ OSV-Scanner 2.7.1 scanned the Linux images from the passing Compose smoke run on
 
 The scans contain no remaining Debian 12 fixed-version match. The 61 upstream fixes are for Go dependencies embedded in PostgreSQL's bundled privilege-drop helper. Image counts overlap and reflect a point-in-time advisory database. The API's BusyBox finding CVE-2026-136411 concerns the `tftpd` applet. The Compose probe invokes the `wget` applet against a fixed loopback URL with proxying disabled, and the stack defines no TFTP service. The advisory remains in the reported counts. [Debian BusyBox advisory](https://security-tracker.debian.org/tracker/CVE-2026-136411)
 
+## Phase 6 images
+
+The optional overlay pins five images by version and digest: the OpenTelemetry Collector, Prometheus, Tempo, Grafana and a static BusyBox that is copied into the Collector and Tempo images for their health probe. All four services run as their images' non-root users with a read-only root filesystem, no capabilities, `no-new-privileges`, a memory limit and a process limit. Grafana has anonymous access, sign-up, update checks, usage reporting, plugin installation and external snapshots disabled.
+OSV-Scanner 2.7.1 scanned the four pulled images on 29 November 2026 with `--all-vulns`, and the Cargo.lock scan reported no findings across 257 packages. The static BusyBox image has no package database, so the scanner found nothing to check, which is not a clean result.
+
+| Image | Alias groups | Critical | High | Medium | Low | Unscored |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| OpenTelemetry Collector 0.166.0 | 2 | 0 | 0 | 0 | 0 | 2 |
+| Prometheus 3.13.5 | 13 | 0 | 2 | 3 | 0 | 8 |
+| Tempo 2.10.10 | 17 | 0 | 2 | 4 | 0 | 11 |
+| Grafana 12.4.16 | 61 | 3 | 16 | 22 | 3 | 17 |
+
+Two of the three critical Grafana groups, GHSA-rgjg-66cx-5x9m and GHSA-mpv3-g8m3-3fjc, are reported against the module version `(devel)`, which the scanner cannot compare with the fixed release. The third is in Alpine's `zlib`. Reachability was not analyzed and no finding was dismissed. Grafana is the component with the most exposure and is therefore the only published one, on loopback, behind a generated password. Raise the pins and repeat the scan before any use beyond this host.
+
 ## Remediation decisions
 
 - Apply Debian updates during image builds. The previous audit verified that PAM and Zstandard updates removed five reported advisory IDs from each affected image. [Debian PAM advisory](https://security-tracker.debian.org/tracker/DLA-4941-1) · [Debian Zstandard tracker](https://security-tracker.debian.org/tracker/source-package/libzstd)

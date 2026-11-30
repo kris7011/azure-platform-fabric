@@ -15,6 +15,8 @@ $allowedExternal = @{
     'platform-domain' = @('thiserror')
     'platform-application' = @('thiserror', 'uuid', 'serde', 'serde_json', 'sha2', 'hex')
 }
+# Telemetry SDKs are adapters. Other crates may use them in tests only.
+$telemetry = '^(opentelemetry|tracing-opentelemetry|prometheus|metrics)'
 $members = @($workspace.packages.name)
 
 foreach ($package in $workspace.packages) {
@@ -26,6 +28,9 @@ foreach ($package in $workspace.packages) {
         $target = $dependency.name
         if ($target -in $members -and $target -notin $allowedWorkspace[$name]) {
             throw "$name may not depend on workspace crate $target."
+        }
+        if ($target -match $telemetry -and $dependency.kind -ne 'dev' -and $name -ne 'platform-infrastructure') {
+            throw "$name may not depend on the telemetry crate $target."
         }
         if ($name -in $innerCrates -and $target -notin $members -and $target -notin $allowedExternal[$name]) {
             throw "Review external dependency $target before adding it to $name."

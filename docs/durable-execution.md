@@ -2,6 +2,8 @@
 
 A successful manifest command commits the versioned workload event, command receipt, catalog projection, and one execution outbox message together. The response confirms accepted intent. The separate worker eventually produces a durable local desired state containing the latest successfully processed version, owner and environment. These values describe a local result.
 
+Phase 6 adds a nullable trace position to outbox messages and metrics to the worker. Neither takes part in claiming, fencing or acknowledgement. [Trace propagation and metrics](observability.md)
+
 ## Upgrade and event selection
 
 Back up the local database and stop previous API and worker processes before upgrading. Start the Phase 3 API to apply `0003`. The migration adds execution tables, indexes and a read view. It schedules zero historical events, including Phase 2 manifests. The catalog and event history remain available. A workload with historical intent alone returns `no_execution`. Submit a fresh, version-checked manifest update to start execution for it. A retry of an already accepted command returns the original response and creates zero messages. Projection rebuild reads historical events and likewise schedules zero jobs.

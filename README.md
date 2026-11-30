@@ -16,8 +16,9 @@ Azure Platform Fabric is an Internal Developer Platform portfolio project. The l
 | Phase 2 declarative intent | Merged in [PR #1](https://github.com/kris7011/azure-platform-fabric/pull/1). The [hosted main CI run](https://github.com/kris7011/azure-platform-fabric/actions/runs/46152674134) passed for `4ab053c`. |
 | Phase 3 durable execution | Merged in [PR #2](https://github.com/kris7011/azure-platform-fabric/pull/2). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46246334977) and [hosted main CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46246919199) passed. The latter verified `83019d2`. |
 | Phase 4 Azure landing zones | Merged in [PR #3](https://github.com/kris7011/azure-platform-fabric/pull/3). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46256051443) and [hosted main CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46256855825) passed. The latter verified `410e09b`. Bicep landing zones, offline plans and operation-bound approvals with Entra-format tokens. Live Azure execution is disabled. |
-| Phase 5 governance and FinOps | Locally verified policy evaluation, exceptions, governance-bound approvals, audit evidence, candidate ISO/IEC 27001 mapping, exact cost allocation and budgets. Policy results are offline and cost data is synthetic. |
-| Phases 6–7 | Planned in the [roadmap](ROADMAP.md). |
+| Phase 5 governance and FinOps | Merged in [PR #4](https://github.com/kris7011/azure-platform-fabric/pull/4). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46274060538) and [hosted main CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46275271224) passed. The latter verified `78314b4`. Offline policy evaluation, exceptions, policy-bound approvals, audit evidence, a candidate ISO/IEC 27001 mapping and synthetic FinOps. |
+| Phase 6 observability and operations | Implemented and locally verified with 100 database-free and 53 PostgreSQL tests, including all 100 tests of Phases 1–5. OpenTelemetry traces and metrics, Prometheus, Tempo, Grafana, illustrative SLOs, alerts, verified backup and restore, and recovery drills. Hosted CI is pending. |
+| Phase 7 | Planned in the [roadmap](ROADMAP.md). |
 
 ### Architecture and stack
 
@@ -123,6 +124,25 @@ Run `node scripts/phase5-demo.mjs` with Docker and Node.js 22 or newer. In a dis
 | `platform-api export-evidence (--all \| WORKLOAD) [THROUGH]` | Write a reproducible evidence export |
 | `platform-api control-report` | Write the candidate control report |
 
+## Try observability and recovery
+
+Run `node scripts/phase6-demo.mjs` with Docker and Node.js 22 or newer. In a disposable stack it follows one request through a distributed trace, queries real metrics and objectives, stops the database, a worker and the collector, and restores a verified backup into a separate server. Each of its 26 steps asserts its result.
+
+To explore the dashboards, add a generated password to `.env` and start the optional overlay. The ordinary Compose commands stay as light as before.
+
+```bash
+(umask 077; printf 'GRAFANA_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> .env)
+docker compose -f compose.yaml -f compose.observability.yaml --profile worker up --build --wait
+```
+
+[Local observability](docs/observability.md) · [Service objectives and alerts](docs/slo.md) · [Recovery](docs/recovery.md) · [Runbooks](docs/runbooks)
+
+| Local command | Purpose |
+| --- | --- |
+| `platform-api verify-integrity` | Replay history and recompute every digest and relation |
+| `platform-api record-recovery REPORT` | Record a validated backup, restore or drill report as evidence |
+| `node scripts/recovery.mjs` | Back up, verify, restore and drop disposable databases |
+
 ## HTTP API
 
 | Method and path | Success | Behavior |
@@ -181,6 +201,7 @@ The API reads process environment variables. Compose reads `.env` for interpolat
 | `DATABASE_ACQUIRE_TIMEOUT_MS` | `3000` | 100–60000 ms |
 | `API_READINESS_TIMEOUT_MS` | `1000` | 50–10000 ms |
 | `API_SHUTDOWN_TIMEOUT_SECS` | `10` | 1–60 seconds |
+| `TELEMETRY_MODE` | `disabled` | `otlp` exports to a local collector. [All telemetry settings](docs/observability.md#configuration) |
 | `RUST_LOG` | `info` | A tracing filter such as `info,platform_api=debug`. Also used by the worker. |
 
 Compose binds the published API port to host loopback and keeps PostgreSQL on the container network. The application rejects `PGHOSTADDR` because SQLx can otherwise use it to override the URL host. Startup connects to PostgreSQL and applies the embedded migrations before binding HTTP. On shutdown, the API cancels in-progress startup or drains active requests and closes the pool within its configured deadline.

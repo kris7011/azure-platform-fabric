@@ -22,7 +22,7 @@ use super::{
 
 const BATCH: usize = 500;
 
-pub struct PostgresFinOps(Transaction<'static, Pg>);
+pub struct PostgresFinOps(pub(super) Transaction<'static, Pg>);
 
 fn storage(error: sqlx::Error) -> FinOpsFailure {
     FinOpsFailure::storage(error)

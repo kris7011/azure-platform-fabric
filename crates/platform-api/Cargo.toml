@@ -24,5 +24,8 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+opentelemetry.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
 sqlx.workspace = true
 tower.workspace = true
+tracing-subscriber.workspace = true
