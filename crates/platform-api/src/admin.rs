@@ -7,19 +7,74 @@ use platform_application::{
     compliance::ControlReport,
     evidence::export,
     finops::{
-        AllocationPolicy, Budgets, Dataset, MAX_DATASET_BYTES, allocate, evaluate_budgets, import,
+        AllocationPolicy, Budgets, Dataset, FinOpsFailure, MAX_DATASET_BYTES, allocate,
+        evaluate_budgets, import,
     },
+    recovery::{MAX_REPORT_BYTES, RecoveryReport},
 };
 use platform_domain::{Slug, finops::BillingPeriod};
-use platform_infrastructure::{config::ApiConfig, postgres::Postgres};
+use platform_infrastructure::{
+    config::ApiConfig,
+    postgres::{Operation, OperationOutcome, Postgres},
+};
 use serde_json::{Value, json};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 pub const USAGE: &str = "Usage: platform-api [rebuild-projection
   | import-costs DATASET | allocate-costs YYYY-MM POLICY | evaluate-budgets BUDGETS
-  | export-evidence (--all | WORKLOAD) [THROUGH] | control-report]";
+  | export-evidence (--all | WORKLOAD) [THROUGH] | control-report
+  | verify-integrity | record-recovery REPORT]";
 
 const MAX_CONFIG_BYTES: u64 = 256 * 1024;
+
+/// The span label of a command. Anything else is reported as unknown.
+pub fn command_label(command: &str) -> &'static str {
+    const COMMANDS: [&str; 8] = [
+        "rebuild-projection",
+        "import-costs",
+        "allocate-costs",
+        "evaluate-budgets",
+        "export-evidence",
+        "control-report",
+        "verify-integrity",
+        "record-recovery",
+    ];
+    COMMANDS
+        .into_iter()
+        .find(|known| *known == command)
+        .unwrap_or("unknown")
+}
+
+fn finops_outcome(error: &FinOpsFailure) -> OperationOutcome {
+    match error {
+        FinOpsFailure::Document(_)
+        | FinOpsFailure::Record { .. }
+        | FinOpsFailure::Target { .. }
+        | FinOpsFailure::Money(_) => OperationOutcome::Rejected,
+        FinOpsFailure::DatasetConflict
+        | FinOpsFailure::RecordConflict
+        | FinOpsFailure::BudgetConflict => OperationOutcome::Conflict,
+        FinOpsFailure::Conservation => OperationOutcome::ReconciliationFailed,
+        FinOpsFailure::Evidence | FinOpsFailure::Storage(_) => OperationOutcome::Failed,
+    }
+}
+
+/// Counts a finished command and returns its result unchanged.
+async fn counted<T>(
+    database: &Postgres,
+    operation: Operation,
+    start: Instant,
+    result: Result<T, FinOpsFailure>,
+    success: impl Fn(&T) -> Vec<OperationOutcome>,
+) -> Result<T, FinOpsFailure> {
+    let outcomes = match &result {
+        Ok(value) => success(value),
+        Err(error) => vec![finops_outcome(error)],
+    };
+    database.record_operation(operation, &outcomes, start).await;
+    result
+}
 
 fn read(path: &str, limit: u64) -> Result<Vec<u8>, Box<dyn Error>> {
     let file = File::open(Path::new(path)).map_err(|_| "unable to open the input file")?;
@@ -57,6 +112,8 @@ pub async fn run(args: &[String]) -> Result<Option<()>, Box<dyn Error>> {
             let inventory = database.evidence_inventory(through).await?;
             serde_json::to_string(&ControlReport::build(&inventory, through)?)?
         }
+        ["verify-integrity"] => verify_integrity().await?,
+        ["record-recovery", report] => record_recovery(report).await?,
         ["export-evidence", scope] => export_evidence(scope, None).await?,
         ["export-evidence", scope, through] => {
             export_evidence(scope, Some(through.parse()?)).await?
@@ -70,15 +127,48 @@ pub async fn run(args: &[String]) -> Result<Option<()>, Box<dyn Error>> {
 async fn import_costs(path: &str) -> Result<String, Box<dyn Error>> {
     let targets = crate::planning::targets_from_env()?;
     targets.validate()?;
-    let dataset = Dataset::parse(&read(path, MAX_DATASET_BYTES)?, &targets)?;
-    let report = import(&connect().await?, &dataset, Uuid::new_v4()).await?;
+    let bytes = read(path, MAX_DATASET_BYTES)?;
+    let database = connect().await?;
+    let start = Instant::now();
+    let result = match Dataset::parse(&bytes, &targets) {
+        Ok(dataset) => import(&database, &dataset, Uuid::new_v4()).await,
+        Err(error) => Err(error),
+    };
+    let report = counted(&database, Operation::CostImport, start, result, |report| {
+        vec![if report.replayed {
+            OperationOutcome::Replayed
+        } else {
+            OperationOutcome::Succeeded
+        }]
+    })
+    .await?;
     Ok(serde_json::to_string(&report)?)
 }
 
 async fn allocate_costs(period: &str, policy: &str) -> Result<String, Box<dyn Error>> {
     let period: BillingPeriod = period.parse()?;
     let policy = AllocationPolicy::parse(&read(policy, MAX_CONFIG_BYTES)?)?;
-    let runs = allocate(&connect().await?, period, &policy, Uuid::new_v4()).await?;
+    let database = connect().await?;
+    let start = Instant::now();
+    let result = allocate(&database, period, &policy, Uuid::new_v4()).await;
+    let runs = counted(
+        &database,
+        Operation::CostAllocation,
+        start,
+        result,
+        |runs| {
+            runs.iter()
+                .map(|(_, replayed)| {
+                    if *replayed {
+                        OperationOutcome::Replayed
+                    } else {
+                        OperationOutcome::Succeeded
+                    }
+                })
+                .collect()
+        },
+    )
+    .await?;
     let runs: Vec<Value> = runs
         .into_iter()
         .map(|(run, replayed)| {
@@ -99,7 +189,26 @@ async fn allocate_costs(period: &str, policy: &str) -> Result<String, Box<dyn Er
 
 async fn budgets_report(path: &str) -> Result<String, Box<dyn Error>> {
     let budgets = Budgets::parse(&read(path, MAX_CONFIG_BYTES)?)?;
-    let results = evaluate_budgets(&connect().await?, &budgets, Uuid::new_v4()).await?;
+    let database = connect().await?;
+    let start = Instant::now();
+    let result = evaluate_budgets(&database, &budgets, Uuid::new_v4()).await;
+    let results = counted(
+        &database,
+        Operation::BudgetEvaluation,
+        start,
+        result,
+        |results| {
+            results
+                .iter()
+                .map(|result| match result.state.as_str() {
+                    "below_thresholds" => OperationOutcome::BelowThresholds,
+                    "threshold_reached" => OperationOutcome::ThresholdReached,
+                    _ => OperationOutcome::BudgetReached,
+                })
+                .collect()
+        },
+    )
+    .await?;
     Ok(serde_json::to_string(&results)?)
 }
 
@@ -108,13 +217,70 @@ async fn export_evidence(scope: &str, through: Option<i64>) -> Result<String, Bo
         "--all" => None,
         name => Some(Slug::parse(name.to_owned())?),
     };
-    let (through, entries) = connect()
-        .await?
-        .export_evidence(workload.as_ref(), through)
-        .await?;
+    let database = connect().await?;
+    let start = Instant::now();
+    let result = database.export_evidence(workload.as_ref(), through).await;
+    let outcome = if result.is_ok() {
+        OperationOutcome::Succeeded
+    } else {
+        OperationOutcome::Failed
+    };
+    database
+        .record_operation(Operation::EvidenceExport, &[outcome], start)
+        .await;
+    let (through, entries) = result?;
     Ok(export(
         workload.as_ref().map(Slug::as_str),
         through,
         &entries,
     )?)
+}
+
+/// Prints the report even when verification fails, and then fails the command.
+async fn verify_integrity() -> Result<String, Box<dyn Error>> {
+    let database = connect().await?;
+    let start = Instant::now();
+    let result = database.verify_integrity().await;
+    let verified = result.as_ref().is_ok_and(|report| report.verified);
+    let outcome = match &result {
+        Ok(_) if verified => OperationOutcome::Succeeded,
+        Ok(_) => OperationOutcome::Rejected,
+        Err(_) => OperationOutcome::Failed,
+    };
+    database
+        .record_operation(Operation::IntegrityVerification, &[outcome], start)
+        .await;
+    let report = serde_json::to_string(&result?)?;
+    if verified {
+        return Ok(report);
+    }
+    println!("{report}");
+    Err("stored state does not verify".into())
+}
+
+async fn record_recovery(path: &str) -> Result<String, Box<dyn Error>> {
+    let bytes = read(path, MAX_REPORT_BYTES)?;
+    let database = connect().await?;
+    let start = Instant::now();
+    let result: Result<_, Box<dyn Error>> = match RecoveryReport::parse(&bytes) {
+        Ok(report) => database
+            .record_recovery(&report, Uuid::new_v4())
+            .await
+            .map_err(Into::into),
+        Err(error) => Err(error.into()),
+    };
+    let outcome = if result.is_ok() {
+        OperationOutcome::Succeeded
+    } else {
+        OperationOutcome::Rejected
+    };
+    database
+        .record_operation(Operation::RecoveryRecord, &[outcome], start)
+        .await;
+    let evidence = result?;
+    Ok(json!({
+        "evidence_id": evidence.evidence_id, "kind": evidence.kind,
+        "source_class": evidence.source_class, "content_digest": evidence.content_digest,
+    })
+    .to_string())
 }

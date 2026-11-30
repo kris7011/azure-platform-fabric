@@ -1,0 +1,215 @@
+# Synthetic series with known answers. They show that the rules compute what the documentation says,
+# and nothing about the reliability of a real deployment.
+rule_files:
+  - ../recording.yaml
+  - ../slo.yaml
+
+evaluation_interval: 15s
+
+tests:
+  - name: healthy traffic has a zero error ratio and a full budget
+    interval: 15s
+    input_series:
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="good", latency="within"}', values: '0+10x240'}
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="bad", latency="any"}', values: '0x240'}
+    promql_expr_test:
+      - expr: slo:error_ratio:5m
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'slo:error_ratio:5m{slo="api_availability"}', value: 0}
+          - {labels: 'slo:error_ratio:5m{slo="api_latency"}', value: 0}
+      - expr: slo:burn_rate:1h{slo="api_availability"}
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'slo:burn_rate:1h{slo="api_availability"}', value: 0}
+      - expr: slo:error_budget_remaining:30d{slo="api_availability"}
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'slo:error_budget_remaining:30d{slo="api_availability"}', value: 1}
+      # One hour of history is far from a 30 day statement, and the rules say so.
+      - expr: round(slo:window_coverage:30d{slo="api_availability"}, 0.0001)
+        eval_time: 1h
+        exp_samples:
+          - {labels: '{slo="api_availability"}', value: 0.0015}
+
+  - name: failures count against availability and latency with the documented denominators
+    interval: 15s
+    input_series:
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="good", latency="within"}', values: '0+85x240'}
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="good", latency="beyond"}', values: '0+10x240'}
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="bad", latency="any"}', values: '0+5x240'}
+    promql_expr_test:
+      # 5 of 100 requests failed, and the budget allows 1 of 1000.
+      - expr: round(slo:error_ratio:1h{slo="api_availability"}, 0.0001)
+        eval_time: 1h
+        exp_samples:
+          - {labels: '{slo="api_availability"}', value: 0.05}
+      - expr: round(slo:burn_rate:1h{slo="api_availability"}, 0.01)
+        eval_time: 1h
+        exp_samples:
+          - {labels: '{slo="api_availability"}', value: 50}
+      # A failed request did not meet the latency threshold either, so 15 of 100 missed it.
+      - expr: round(slo:error_ratio:1h{slo="api_latency"}, 0.0001)
+        eval_time: 1h
+        exp_samples:
+          - {labels: '{slo="api_latency"}', value: 0.15}
+      - expr: round(slo:burn_rate:1h{slo="api_latency"}, 0.01)
+        eval_time: 1h
+        exp_samples:
+          - {labels: '{slo="api_latency"}', value: 3}
+      - expr: round(slo:error_budget_remaining:30d{slo="api_availability"}, 0.01)
+        eval_time: 1h
+        exp_samples:
+          - {labels: '{slo="api_availability"}', value: -49}
+
+  - name: absent telemetry produces no indicator, never a perfect one
+    interval: 15s
+    input_series: []
+    promql_expr_test:
+      - {expr: 'slo:error_ratio:5m', eval_time: 1h, exp_samples: []}
+      - {expr: 'slo:burn_rate:1h', eval_time: 1h, exp_samples: []}
+      - {expr: 'slo:sli:30d', eval_time: 1h, exp_samples: []}
+      - {expr: 'slo:error_budget_remaining:30d', eval_time: 1h, exp_samples: []}
+      - {expr: 'fabric:http_server_error_ratio:rate5m', eval_time: 1h, exp_samples: []}
+
+  - name: an idle service produces no indicator
+    interval: 15s
+    input_series:
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="good", latency="within"}', values: '0x240'}
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="bad", latency="any"}', values: '0x240'}
+      - {series: 'fabric_execution_completed_total{instance="b", outcome="succeeded"}', values: '0x240'}
+      - {series: 'fabric_execution_completed_total{instance="b", outcome="dead_lettered"}', values: '0x240'}
+    promql_expr_test:
+      - {expr: 'slo:error_ratio:5m', eval_time: 1h, exp_samples: []}
+      - {expr: 'slo:burn_rate:1h', eval_time: 1h, exp_samples: []}
+      - {expr: 'slo:sli:30d', eval_time: 1h, exp_samples: []}
+      - {expr: 'fabric:http_server_error_ratio:rate5m', eval_time: 1h, exp_samples: []}
+
+  - name: traffic that stops leaves the short window empty
+    interval: 15s
+    input_series:
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="good", latency="within"}', values: '0+10x40 400x200'}
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="bad", latency="any"}', values: '0x240'}
+    promql_expr_test:
+      - {expr: 'slo:error_ratio:5m', eval_time: 30m, exp_samples: []}
+      - expr: slo:error_ratio:1h{slo="api_availability"}
+        eval_time: 30m
+        exp_samples:
+          - {labels: 'slo:error_ratio:1h{slo="api_availability"}', value: 0}
+
+  - name: too few events give no ratio and the minimum is enforced
+    interval: 15s
+    input_series:
+      # About 18 requests in 5 minutes, all of them failures.
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="bad", latency="any"}', values: '0+0.9x240'}
+      # About 4 completions, and later about 6.
+      - {series: 'fabric_execution_completed_total{instance="b", outcome="dead_lettered"}', values: '0+0.2x120 24+0.3x120'}
+    promql_expr_test:
+      - {expr: 'slo:error_ratio:5m', eval_time: 30m, exp_samples: []}
+      - expr: slo:error_ratio:5m
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'slo:error_ratio:5m{slo="execution_reliability"}', value: 1}
+      - expr: slo:error_ratio:30m{slo="api_availability"}
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'slo:error_ratio:30m{slo="api_availability"}', value: 1}
+
+  - name: just enough events give a ratio
+    interval: 15s
+    input_series:
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="bad", latency="any"}', values: '0+1.1x240'}
+    promql_expr_test:
+      - expr: slo:error_ratio:5m{slo="api_availability"}
+        eval_time: 30m
+        exp_samples:
+          - {labels: 'slo:error_ratio:5m{slo="api_availability"}', value: 1}
+
+  - name: a restart resets counters without losing or inventing events
+    interval: 15s
+    input_series:
+      # The process restarts after 30 minutes under a new instance, and its counters begin at zero.
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="good", latency="within"}', values: '0+9x120 stale'}
+      - {series: 'fabric_api_sli_requests_total{instance="a", result="bad", latency="any"}', values: '0+1x120 stale'}
+      - {series: 'fabric_api_sli_requests_total{instance="b", result="good", latency="within"}', values: '_x120 0+9x120'}
+      - {series: 'fabric_api_sli_requests_total{instance="b", result="bad", latency="any"}', values: '_x120 0+1x120'}
+      # A reset inside one series is also a restart, not a negative number of events.
+      - {series: 'fabric_execution_completed_total{instance="w", outcome="succeeded"}', values: '0+3x120 0+3x120'}
+      - {series: 'fabric_execution_completed_total{instance="w", outcome="dead_lettered"}', values: '0+1x120 0+1x120'}
+    promql_expr_test:
+      - expr: round(slo:error_ratio:1h{slo="api_availability"}, 0.001)
+        eval_time: 1h
+        exp_samples:
+          - {labels: '{slo="api_availability"}', value: 0.1}
+      - expr: round(slo:error_ratio:1h{slo="execution_reliability"}, 0.001)
+        eval_time: 1h
+        exp_samples:
+          - {labels: '{slo="execution_reliability"}', value: 0.25}
+      - expr: slo:bad_events:increase1h < 0
+        eval_time: 1h
+        exp_samples: []
+
+  - name: terminal executions and first starts have their own objectives
+    interval: 15s
+    input_series:
+      - {series: 'fabric_execution_completed_total{instance="w", outcome="succeeded"}', values: '0+98x240'}
+      - {series: 'fabric_execution_completed_total{instance="w", outcome="dead_lettered"}', values: '0+2x240'}
+      - {series: 'fabric_execution_sli_starts_total{instance="w", timeliness="within"}', values: '0+90x240'}
+      - {series: 'fabric_execution_sli_starts_total{instance="w", timeliness="beyond"}', values: '0+10x240'}
+      # Attempts are not logical executions and must not change the ratio.
+      - {series: 'fabric_execution_attempts_total{instance="w", outcome="retry_scheduled"}', values: '0+500x240'}
+    promql_expr_test:
+      - expr: round(slo:burn_rate:1h, 0.01)
+        eval_time: 1h
+        exp_samples:
+          - {labels: '{slo="execution_reliability"}', value: 2}
+          - {labels: '{slo="queue_timeliness"}', value: 2}
+
+  - name: replicas report one backlog and add their own work
+    interval: 15s
+    input_series:
+      - {series: 'fabric_execution_outbox_pending{instance="a"}', values: '7x40'}
+      - {series: 'fabric_execution_outbox_pending{instance="b"}', values: '7x40'}
+      - {series: 'fabric_execution_jobs{instance="a", state="pending"}', values: '3x40'}
+      - {series: 'fabric_execution_jobs{instance="b", state="pending"}', values: '3x40'}
+      - {series: 'fabric_operations_total{instance="a", operation="cost_import", outcome="succeeded"}', values: '4x40'}
+      - {series: 'fabric_operations_total{instance="b", operation="cost_import", outcome="succeeded"}', values: '4x40'}
+      - {series: 'fabric_execution_attempts_total{instance="a", outcome="applied"}', values: '0+15x40'}
+      - {series: 'fabric_execution_attempts_total{instance="b", outcome="applied"}', values: '0+15x40'}
+    promql_expr_test:
+      - expr: fabric:outbox_pending:max
+        eval_time: 5m
+        exp_samples:
+          - {labels: 'fabric:outbox_pending:max', value: 7}
+      - expr: fabric:jobs:max
+        eval_time: 5m
+        exp_samples:
+          - {labels: 'fabric:jobs:max{state="pending"}', value: 3}
+      - expr: fabric:operations:max
+        eval_time: 5m
+        exp_samples:
+          - {labels: 'fabric:operations:max{operation="cost_import", outcome="succeeded"}', value: 4}
+      - expr: round(fabric:execution_attempts:rate5m, 0.01)
+        eval_time: 8m
+        exp_samples:
+          - {labels: '{outcome="applied"}', value: 2}
+
+  - name: the latency quantile needs enough successful requests
+    interval: 15s
+    input_series:
+      - {series: 'http_server_request_duration_seconds_bucket{instance="a", http_route="/v1/workloads", outcome="success", le="0.2"}', values: '0+10x80'}
+      - {series: 'http_server_request_duration_seconds_bucket{instance="a", http_route="/v1/workloads", outcome="success", le="0.3"}', values: '0+10x80'}
+      - {series: 'http_server_request_duration_seconds_bucket{instance="a", http_route="/v1/workloads", outcome="success", le="0.5"}', values: '0+20x80'}
+      - {series: 'http_server_request_duration_seconds_bucket{instance="a", http_route="/v1/workloads", outcome="success", le="+Inf"}', values: '0+20x80'}
+      - {series: 'http_server_request_duration_seconds_count{instance="a", http_route="/v1/workloads", outcome="success"}', values: '0+20x80'}
+      # Health probes are outside every API rule.
+      - {series: 'http_server_request_duration_seconds_count{instance="a", http_route="/health/ready", outcome="server_error"}', values: '0+20x80'}
+    promql_expr_test:
+      - expr: round(fabric:http_latency_seconds:p95_5m, 0.01)
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{}', value: 0.48}
+      - expr: round(fabric:http_requests:rate5m, 0.01)
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{outcome="success"}', value: 1.33}

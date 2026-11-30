@@ -7,6 +7,7 @@ pub mod finops;
 pub mod governance;
 pub mod planning;
 mod queries;
+pub mod recovery;
 
 use platform_domain::Slug;
 use thiserror::Error;

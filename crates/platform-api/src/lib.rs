@@ -31,9 +31,13 @@ use platform_application::{
     planning::{Planner, Planning},
 };
 use platform_domain::{Slug, Workload};
-use platform_infrastructure::postgres::Postgres;
+use platform_infrastructure::{
+    postgres::Postgres,
+    telemetry::{TRACE_TARGET, metrics::Readiness},
+};
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
+use tracing::{Instrument, info_span};
 
 struct AppState {
     commands: WorkloadCommands<Postgres>,
@@ -64,6 +68,7 @@ pub fn governed_app(
     planner: Option<Planner>,
     governor: Option<Governor>,
 ) -> Router {
+    let metrics = database.metrics().clone();
     let state = Arc::new(AppState {
         commands: WorkloadCommands::new(database.clone()),
         queries: WorkloadQueries::new(database.clone()),
@@ -96,7 +101,7 @@ pub fn governed_app(
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(4 * 1024))
-        .layer(middleware::from_fn(correlate))
+        .layer(middleware::from_fn_with_state(metrics, correlate))
         .with_state(state)
 }
 
@@ -116,10 +121,13 @@ async fn ready(
     State(state): State<Arc<AppState>>,
     Extension(id): Extension<CorrelationId>,
 ) -> Result<impl IntoResponse, ApiError> {
-    if !matches!(
-        timeout(state.readiness_timeout, state.database.ping()).await,
-        Ok(Ok(()))
-    ) {
+    let readiness = match timeout(state.readiness_timeout, state.database.ping()).await {
+        Ok(Ok(())) => Readiness::Ready,
+        Ok(Err(_)) => Readiness::Unavailable,
+        Err(_) => Readiness::Timeout,
+    };
+    state.database.metrics().readiness(readiness);
+    if readiness != Readiness::Ready {
         return Err(id.error(ErrorKind::NotReady));
     }
 
@@ -160,10 +168,12 @@ async fn register(
     let Json(input) = payload.map_err(|rejection| id.error(ErrorKind::from(rejection)))?;
     auth::workload_name(input.name.clone(), id)?;
     let owner = Slug::parse(input.owner.clone()).map_err(|_| id.error(ErrorKind::InvalidOwner))?;
-    let workload = auth::workload_writer(&state, &actor, &owner, id)?
+    let result = auth::workload_writer(&state, &actor, &owner, id)?
         .register(input.name, input.owner, id.value())
-        .await
-        .map_err(|error| id.error(ErrorKind::from(error)))?;
+        .instrument(command_span("register"))
+        .await;
+    state.database.metrics().registration(&result);
+    let workload = result.map_err(|error| id.error(ErrorKind::from(error)))?;
     let location = format!("/v1/workloads/{}", workload.name);
 
     Ok((
@@ -171,6 +181,10 @@ async fn register(
         [(header::LOCATION, location)],
         Json(WorkloadResponse::from(workload)),
     ))
+}
+
+fn command_span(command: &'static str) -> tracing::Span {
+    info_span!(target: TRACE_TARGET, "command.execute", command)
 }
 
 async fn get_workload(

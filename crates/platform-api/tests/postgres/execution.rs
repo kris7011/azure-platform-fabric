@@ -5,26 +5,26 @@ use platform_domain::execution::Failure;
 
 use super::*;
 
-fn retry() -> RetryPolicy {
+pub(super) fn retry() -> RetryPolicy {
     RetryPolicy::new(Duration::from_secs(30), Duration::from_secs(60)).unwrap()
 }
 
-fn lease() -> Duration {
+pub(super) fn lease() -> Duration {
     Duration::from_secs(30)
 }
 
-async fn sql(pool: &PgPool, statement: &'static str) {
+pub(super) async fn sql(pool: &PgPool, statement: &'static str) {
     sqlx::query(statement).execute(pool).await.unwrap();
 }
 
-async fn scalar<T>(pool: &PgPool, statement: &'static str) -> T
+pub(super) async fn scalar<T>(pool: &PgPool, statement: &'static str) -> T
 where
     T: for<'row> sqlx::Decode<'row, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin,
 {
     sqlx::query_scalar(statement).fetch_one(pool).await.unwrap()
 }
 
-async fn seed(database: &Postgres) -> (Uuid, CommandIdentity) {
+pub(super) async fn seed(database: &Postgres) -> (Uuid, CommandIdentity) {
     let identity = identity();
     let result = WorkloadCommands::new(database.clone())
         .submit(manifest("ledger-team", Environment::Development), identity)

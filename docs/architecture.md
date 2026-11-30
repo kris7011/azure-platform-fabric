@@ -194,6 +194,25 @@ flowchart LR
 
 The domain owns rule identities, outcomes, the exception lifecycle, money, periods and budgets, and has no dependency besides `thiserror`. The application owns evaluation, the approval gate, evidence sealing, allocation and the control report, behind transaction ports. Infrastructure implements the ports and bundle activation with SQLx. The API adds authenticated routes and local commands. The worker is unchanged and checks the new schema version. Migrations `0005` and `0006` add tables, views and append-only triggers, and leave earlier tables unchanged. [Evaluation flow](local-governance.md) · [Exception lifecycle](policy-exceptions.md) · [Approval gate](governance-approvals.md) · [Evidence relationships](audit-evidence.md) · [Cost flow](finops.md) · [Budget evaluation](budgets.md)
 
+## Observability and recovery
+
+```mermaid
+flowchart LR
+    API["API middleware and handlers"] --> Metrics["Metrics and trace adapters"]
+    Worker["Worker loop"] --> Metrics
+    Store["SQLx adapters"] --> Metrics
+    Metrics --> OTLP["Bounded OTLP exporters"]
+    Sampler["API state sampler"] --> DB[("PostgreSQL")]
+    Sampler --> Metrics
+    Store --> DB
+    Admin["Local commands"] --> Integrity["Integrity verification"]
+    Integrity --> DB
+    Tool["recovery.mjs"] --> DB
+    Tool --> Admin
+```
+
+Telemetry is an infrastructure adapter. The domain and application have no telemetry dependency, and the boundary check refuses one outside the infrastructure crate. `Postgres` carries a `Metrics` handle, so counters sit next to the commit that decides them, and the default handle records nothing. The application owns the recovery report contract and the three recovery evidence kinds. Migration `0007` adds a nullable trace column to the outbox and the table of command totals. [Local observability](observability.md) · [Service objectives](slo.md) · [Recovery](recovery.md)
+
 ## Offline Azure planning
 
 The API's authentication middleware inserts a verified actor into the request. The application owns team permissions, planning and approval decisions. The domain validates address ranges and naming rules. SQLx persists plans and approvals through a transaction port using the same stream lock as workload commands. The store reads immutable events and durable worker receipts. It leaves the projection and worker unchanged.

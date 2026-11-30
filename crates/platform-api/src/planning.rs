@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{future::Future, sync::Arc, time::Instant};
 
 use axum::{
     Extension, Json, Router,
@@ -14,7 +14,9 @@ use platform_application::{
     access::{Actor, Permission, Principal},
     planning::{ApprovalRequest, Caller, Check, PlanError, Planner, Planning, Targets},
 };
+use platform_infrastructure::telemetry::{TRACE_TARGET, metrics::GovernanceOperation};
 use serde::Deserialize;
+use tracing::Instrument;
 use uuid::Uuid;
 
 use crate::{
@@ -120,6 +122,23 @@ pub(super) fn access<'a>(
     Ok((service, principal))
 }
 
+/// Measures one operation. A rejection is an outcome of its own and never a server failure.
+pub(super) async fn observed<T>(
+    state: &AppState,
+    operation: GovernanceOperation,
+    call: impl Future<Output = Result<T, PlanError>>,
+) -> Result<T, PlanError> {
+    let start = Instant::now();
+    let name = operation.as_str();
+    let span = tracing::info_span!(target: TRACE_TARGET, "governance.operation", operation = name);
+    let result = call.instrument(span).await;
+    state
+        .database
+        .metrics()
+        .governance(operation, start, &result);
+    result
+}
+
 pub(super) fn plan_id(value: &str, id: CorrelationId) -> Result<(), ApiError> {
     if value.len() != 64
         || !value
@@ -167,10 +186,14 @@ async fn create(
     let (service, principal) = access(&state, &actor, Permission::Planner, id)?;
     let Path(name) = path.map_err(|_| id.error(ErrorKind::InvalidAzureRequest))?;
     let name = auth::workload_name(name, id)?;
-    let plan = service
-        .create(&name, caller(principal, id), json(body, id)?.stream_version)
-        .await
-        .map_err(|error| id.error(error.into()))?;
+    let version = json(body, id)?.stream_version;
+    let plan = observed(
+        &state,
+        GovernanceOperation::PlanCreate,
+        service.create(&name, caller(principal, id), version),
+    )
+    .await
+    .map_err(|error| id.error(error.into()))?;
     Ok((NO_STORE, Json(plan)))
 }
 
@@ -202,10 +225,14 @@ async fn approve(
     let Path((name, plan)) = path.map_err(|_| id.error(ErrorKind::InvalidAzureRequest))?;
     let name = auth::workload_name(name, id)?;
     plan_id(&plan, id)?;
-    let approval = service
-        .approve(&name, caller(principal, id), &plan, json(body, id)?)
-        .await
-        .map_err(|error| id.error(error.into()))?;
+    let request = json(body, id)?;
+    let approval = observed(
+        &state,
+        GovernanceOperation::ApprovalIssue,
+        service.approve(&name, caller(principal, id), &plan, request),
+    )
+    .await
+    .map_err(|error| id.error(error.into()))?;
     Ok((StatusCode::CREATED, NO_STORE, Json(approval)))
 }
 
@@ -239,15 +266,13 @@ async fn validate(
         path.map_err(|_| id.error(ErrorKind::InvalidAzureRequest))?;
     let name = auth::workload_name(name, id)?;
     plan_id(&plan, id)?;
-    let result = service
-        .validate(
-            &name,
-            caller(principal, id),
-            &plan,
-            approval_id(&approval, id)?,
-            json(body, id)?,
-        )
-        .await
-        .map_err(|error| id.error(error.into()))?;
+    let (approval, check) = (approval_id(&approval, id)?, json(body, id)?);
+    let result = observed(
+        &state,
+        GovernanceOperation::ApprovalValidate,
+        service.validate(&name, caller(principal, id), &plan, approval, check),
+    )
+    .await
+    .map_err(|error| id.error(error.into()))?;
     Ok((NO_STORE, Json(result)))
 }

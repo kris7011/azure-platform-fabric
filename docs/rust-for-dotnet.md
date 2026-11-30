@@ -62,3 +62,26 @@ Start with [the Axum middleware](../crates/platform-api/src/auth.rs), then follo
 Read [the domain rules](../crates/platform-domain/src/governance.rs) and [money](../crates/platform-domain/src/finops.rs) first. Follow `Planning::approve` in [planning.rs](../crates/platform-application/src/planning.rs) into `Governor::clear` in [governance.rs](../crates/platform-application/src/governance.rs), and then the conditional update in the [PostgreSQL adapter](../crates/platform-infrastructure/src/postgres/planning.rs). The [transaction tests](../crates/platform-api/tests/postgres/governance.rs) show the race between a revocation and a consumption.
 
 The advisory locks correspond to `sp_getapplock` with transaction ownership in SQL Server. Entity Framework's optimistic concurrency tokens protect a single row. Here several tables must agree, so a lock per workload orders the decisions.
+
+## Observability and recovery
+
+| Rust in Phase 6 | Corresponding .NET design |
+| --- | --- |
+| A `tracing` span is created by a macro and entered by a guard or by `.instrument(span)` on a future. `tracing-opentelemetry` turns it into an OpenTelemetry span. | `ActivitySource.StartActivity` creates an `Activity`, which the OpenTelemetry SDK exports directly. .NET has the API in the base library, and Rust composes it from crates. |
+| `Span::current()` belongs to the task that is being polled. `.instrument` enters the span at each poll and leaves it at each suspension, so the span follows the future and not the thread. | `Activity.Current` flows through `AsyncLocal` automatically. In Rust a spawned task does not inherit the span, so the worker instruments each spawned attempt explicitly. |
+| `tracing_subscriber::registry()` composes layers. The JSON layer and the trace layer have separate filters, so instrumenting more does not change the logs. | `ILogger` providers and OpenTelemetry are configured separately on the host builder, with category filters for each provider. |
+| `TraceParent::parse` is a small strict parser, and `continue_in` sets the parent before the span is entered. | `ActivityContext.TryParse` and `DistributedContextPropagator`. ASP.NET Core reads the header and baggage by default, so ignoring baggage needs configuration. |
+| `Origin` is an enum with the three possible relations of an attempt to its request. `attempt_span` matches all of them. | `ActivityLink` and an explicit parent passed to `StartActivity`. A closed record hierarchy would model the cases. |
+| `Counter<u64>` and `Histogram<f64>` are cheap handles in an `Arc`. Label values have the type `&'static str`, so a request value does not compile as a label. | `Meter.CreateCounter` and `CreateHistogram`. Tags are `object`, so boundedness depends on review. |
+| Observable gauges read the latest state sample in a callback. The sampler is one task that awaits each sample before the next. | `CreateObservableGauge` with a `BackgroundService` and `PeriodicTimer` that fill a cached value. |
+| `RequestGuard` records in `Drop`, so a cancelled or panicking request is still counted once. | `try`/`finally` in middleware. Cancellation arrives as an exception there, and in Rust as the future being dropped without running more code. |
+| The worker aborts or drains a `JoinSet`. `InFlight` decrements in `Drop` on every path. | `Task.WhenAny` with a `CancellationTokenSource` and `finally` blocks. |
+| The batch processor has a bounded queue and drops when it is full. `Telemetry::shutdown` flushes on its own thread and gives up at a deadline. | `BatchExportProcessor` with `maxQueueSize` and `TracerProvider.Shutdown(timeout)`. |
+| `PgPool::size` and `num_idle` are read when metrics are collected. | Npgsql publishes pool counters through its own `Meter`. |
+| Failed exports never reach callers, because `Metrics` methods return `()`. | Instruments return `void` too. Exporter failures surface through the SDK event source. |
+| Only the infrastructure crate depends on OpenTelemetry, which `check-boundaries.ps1` enforces. | Domain projects reference no OpenTelemetry package, enforced by an architecture test. |
+| `RecoveryReport::parse` denies unknown fields and then checks facts against each other. | A strict `System.Text.Json` contract followed by a validator such as FluentValidation. |
+
+Read [trace.rs](../crates/platform-infrastructure/src/telemetry/trace.rs) first, then `try_settle` and `settle` in [execution.rs](../crates/platform-infrastructure/src/postgres/execution.rs). The outer function learns the result only after the inner one committed, which is why the counter cannot run early. [metrics.rs](../crates/platform-infrastructure/src/telemetry/metrics.rs) shows the label rules, and [telemetry.rs](../crates/platform-infrastructure/src/telemetry.rs) the exporter lifecycle.
+
+The trade-off against .NET is explicitness. Rust makes the span parent, the label type and the shutdown deadline visible in code, and costs more code to connect crates with independent release cycles.

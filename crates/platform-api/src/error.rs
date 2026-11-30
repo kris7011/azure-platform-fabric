@@ -89,6 +89,10 @@ impl From<JsonRejection> for ErrorKind {
     }
 }
 
+/// Marks a response for a subsystem that the operator left unconfigured, which is not an outage.
+#[derive(Clone, Copy)]
+pub struct Disabled;
+
 pub struct ApiError {
     kind: ErrorKind,
     correlation_id: Uuid,
@@ -373,6 +377,9 @@ impl IntoResponse for ApiError {
             }),
         )
             .into_response();
+        if matches!(self.kind, AzurePlanningDisabled | GovernanceDisabled) {
+            response.extensions_mut().insert(Disabled);
+        }
         if status == StatusCode::UNAUTHORIZED {
             response.headers_mut().insert(
                 header::WWW_AUTHENTICATE,

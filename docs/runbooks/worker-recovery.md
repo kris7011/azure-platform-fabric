@@ -12,3 +12,7 @@ docker compose --profile worker run --rm --no-deps -T worker reconcile
 Native recovery uses `cargo run --locked -p platform-worker -- reconcile` with the intended local database URL. The command restores missing job bookkeeping or reconstructs a desired-state pointer from receipts. If a live workload shows contradictory IDs, a pointer ahead of the receipt history, or corrupt event history, capture the job and event IDs and preserve a database backup for investigation. Use the [dead-letter procedure](dead-letter-recovery.md) for terminal jobs.
 
 The [isolated execution demo](../../scripts/phase3-demo.mjs) kills the worker while PostgreSQL holds its effect transaction behind a fixture lock. It then restarts the worker and verifies an expired attempt plus a successful attempt with one durable receipt.
+
+## Signals
+
+`FabricWorkerUnavailable` fires when the collector is healthy and no worker has reported for about a minute. `FabricWorkerStorageUnavailable` means that a worker runs and cannot reach PostgreSQL, so follow the [database runbook](database-outage.md). Recovered leases, fenced attempts and lost renewals are on the [durable execution dashboard](../../infra/observability/grafana/dashboards/durable-execution.json). A few recovered leases after a crash are expected. A steady rate means that attempts outlive their lease. [Queue backlog](queue-backlog.md)

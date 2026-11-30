@@ -52,10 +52,13 @@ pub enum EvidenceKind {
     CostAllocationRun,
     CostAllocation,
     BudgetEvaluation,
+    BackupVerification,
+    RestoreVerification,
+    RecoveryDrill,
 }
 
 impl EvidenceKind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 17] = [
         Self::WorkloadEvent,
         Self::ExecutionReceipt,
         Self::InfrastructurePlan,
@@ -70,6 +73,9 @@ impl EvidenceKind {
         Self::CostAllocationRun,
         Self::CostAllocation,
         Self::BudgetEvaluation,
+        Self::BackupVerification,
+        Self::RestoreVerification,
+        Self::RecoveryDrill,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -88,6 +94,9 @@ impl EvidenceKind {
             Self::CostAllocationRun => "cost_allocation_run",
             Self::CostAllocation => "cost_allocation",
             Self::BudgetEvaluation => "budget_evaluation",
+            Self::BackupVerification => "backup_verification",
+            Self::RestoreVerification => "restore_verification",
+            Self::RecoveryDrill => "recovery_drill",
         }
     }
 
@@ -110,7 +119,10 @@ impl EvidenceKind {
             | Self::PolicyBundleActivated
             | Self::ExceptionRequested
             | Self::ExceptionReviewed
-            | Self::ExceptionRevoked => SourceClass::LocalObserved,
+            | Self::ExceptionRevoked
+            | Self::BackupVerification
+            | Self::RestoreVerification
+            | Self::RecoveryDrill => SourceClass::LocalObserved,
         }
     }
 }

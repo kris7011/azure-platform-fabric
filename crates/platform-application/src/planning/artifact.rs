@@ -330,7 +330,8 @@ impl Plan {
         })
     }
 
-    pub(super) fn verify(&self) -> Result<(), PlanError> {
+    /// Recomputes the parameter and plan digests.
+    pub fn verify(&self) -> Result<(), PlanError> {
         if sha256(self.parameters_json.as_bytes()) != self.content.parameter_digest
             || *self
                 != Self::seal(

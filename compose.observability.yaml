@@ -1,0 +1,126 @@
+# Optional overlay. Use it together with compose.yaml, which works unchanged without it:
+#   docker compose -f compose.yaml -f compose.observability.yaml --profile worker up --build --wait
+#
+# ingest:    applications send OTLP to the collector and reach nothing else.
+# telemetry: the monitoring components read from each other. It has no route to the applications.
+# ui:        only Grafana, so that its port can be published on the loopback interface.
+x-restricted: &restricted
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  pids_limit: 256
+  restart: "no"
+
+services:
+  api:
+    environment: &telemetry
+      TELEMETRY_MODE: otlp
+      TELEMETRY_OTLP_ENDPOINT: http://otel-collector:4317
+      TELEMETRY_SAMPLE_RATIO: ${TELEMETRY_SAMPLE_RATIO:-1}
+      TELEMETRY_METRIC_INTERVAL_MS: ${TELEMETRY_METRIC_INTERVAL_MS:-5000}
+      TELEMETRY_STATE_INTERVAL_MS: ${TELEMETRY_STATE_INTERVAL_MS:-5000}
+    networks: [default, ingest]
+
+  worker:
+    environment: *telemetry
+    networks: [default, ingest]
+
+  otel-collector:
+    <<: *restricted
+    build:
+      context: infra/observability
+      target: collector
+    command: ["--config", "/etc/otelcol/config.yaml"]
+    volumes:
+      - ./infra/observability/collector.yaml:/etc/otelcol/config.yaml:ro
+    networks: [ingest, telemetry]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/busybox", "wget", "-q", "-Y", "off", "-O", "/dev/null", "http://127.0.0.1:13133/"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+  prometheus:
+    <<: *restricted
+    image: prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9
+    command:
+      - --config.file=/etc/fabric/prometheus.yaml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=35d
+      - --storage.tsdb.retention.size=1GB
+      - --query.timeout=30s
+      - --query.max-concurrency=8
+      - --query.max-samples=5000000
+    volumes:
+      - ./infra/observability/prometheus:/etc/fabric:ro
+      - prometheus-data:/prometheus
+    networks: [telemetry]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-Y", "off", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+  tempo:
+    <<: *restricted
+    build:
+      context: infra/observability
+      target: tempo
+    command: ["-config.file=/etc/fabric/tempo.yaml"]
+    volumes:
+      - ./infra/observability/tempo.yaml:/etc/fabric/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    networks: [telemetry]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/busybox", "wget", "-q", "-Y", "off", "-O", "/dev/null", "http://127.0.0.1:3200/ready"]
+      interval: 3s
+      timeout: 2s
+      retries: 40
+
+  grafana:
+    <<: *restricted
+    image: grafana/grafana:12.4.16@sha256:982fa6bf18cc38280a30bf08c3b673486067d4805b25a9d4756688a689a993c7
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env or the environment}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PLUGIN_ADMIN_ENABLED: "false"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      GF_UNIFIED_ALERTING_ENABLED: "false"
+      GF_LOG_LEVEL: warn
+    volumes:
+      - ./infra/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/observability/grafana/dashboards:/etc/fabric/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    tmpfs: ["/tmp"]
+    networks: [telemetry, ui]
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-Y", "off", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 3s
+      timeout: 2s
+      retries: 40
+
+networks:
+  ingest:
+    internal: true
+  telemetry:
+    internal: true
+  ui:
+
+volumes:
+  prometheus-data:
+  tempo-data:
+  grafana-data:

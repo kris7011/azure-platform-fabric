@@ -83,6 +83,18 @@ pub async fn submit(router: &Router, environment: &str) {
     .await;
 }
 
+/// Upgrade tests seed older schemas through current code, which writes a Phase 6 column. The column
+/// exists only while the fixture is seeded, so the upgrade still starts from the original schema.
+pub async fn add_trace_column(pool: &PgPool) {
+    let statement = "ALTER TABLE execution_outbox ADD COLUMN traceparent text";
+    sqlx::query(statement).execute(pool).await.unwrap();
+}
+
+pub async fn drop_trace_column(pool: &PgPool) {
+    let statement = "ALTER TABLE execution_outbox DROP COLUMN traceparent";
+    sqlx::query(statement).execute(pool).await.unwrap();
+}
+
 pub async fn complete(pool: &PgPool) -> Uuid {
     let database = Postgres::new(pool.clone());
     assert_eq!(database.dispatch(4).await.unwrap(), 1);
@@ -234,12 +246,14 @@ async fn api_enforces_catalog_team_roles_and_immutable_authenticated_owner(pool:
 #[ignore = "requires disposable PostgreSQL"]
 async fn upgrades_phase_three_and_builds_deterministic_plans_from_preserved_evidence(pool: PgPool) {
     MIGRATOR.run_to(3, &pool).await.unwrap();
+    add_trace_column(&pool).await;
     let router = secured(&pool, FIXTURE_TEMPLATE);
     submit(&router, "development").await;
     let not_ready_path = json_post(PLANS, json!({"stream_version":1}));
     let body = request(&router, AUTHOR, not_ready_path, StatusCode::CONFLICT).await;
     assert_eq!(body["error"]["code"], "azure_source_not_ready");
     let receipt = complete(&pool).await;
+    drop_trace_column(&pool).await;
     let before = request(
         &router,
         READER,

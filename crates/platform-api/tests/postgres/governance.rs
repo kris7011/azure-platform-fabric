@@ -7,19 +7,19 @@ use platform_application::{
 use super::{
     identity::*,
     planning::{
-        AZURE_TARGETS as TARGETS, PLANS, check, complete, create, json_post, plan_path, request,
-        submit, update,
+        AZURE_TARGETS as TARGETS, PLANS, add_trace_column, check, complete, create,
+        drop_trace_column, json_post, plan_path, request, submit, update,
     },
     *,
 };
 
-const TEMPLATE: &[u8] = include_bytes!("../fixtures/workload.json");
+pub(super) const TEMPLATE: &[u8] = include_bytes!("../fixtures/workload.json");
 const BUNDLE: &[u8] = include_bytes!("../../../../infra/azure/governance/policy-bundle.json");
 const ACCOUNT: &str = "/resources/storage/properties/template/resources/0/properties";
-const EXCEPTIONS: &str = "/v1/workloads/ledger/policy-exceptions";
-const SHARED_KEY: &str = "storage-shared-key-access";
+pub(super) const EXCEPTIONS: &str = "/v1/workloads/ledger/policy-exceptions";
+pub(super) const SHARED_KEY: &str = "storage-shared-key-access";
 
-fn bundle(change: impl Fn(&mut Value)) -> Bundle {
+pub(super) fn bundle(change: impl Fn(&mut Value)) -> Bundle {
     let mut value: Value = serde_json::from_slice(BUNDLE).unwrap();
     change(&mut value);
     Bundle::parse(&serde_json::to_vec(&value).unwrap()).unwrap()
@@ -32,7 +32,7 @@ fn template(change: impl Fn(&mut Value)) -> Vec<u8> {
 }
 
 /// The operator-owned template file is the only seam. No endpoint can inject findings.
-fn shared_keys_allowed() -> Vec<u8> {
+pub(super) fn shared_keys_allowed() -> Vec<u8> {
     template(|properties| properties["allowSharedKeyAccess"] = json!(true))
 }
 
@@ -47,7 +47,7 @@ fn router(pool: &PgPool, template: &[u8], bundle: Option<Bundle>) -> Router {
     )
 }
 
-async fn governed(pool: &PgPool, template: &[u8], bundle: Bundle) -> Router {
+pub(super) async fn governed(pool: &PgPool, template: &[u8], bundle: Bundle) -> Router {
     Postgres::new(pool.clone())
         .activate_policy(&bundle, Uuid::new_v4())
         .await
@@ -55,13 +55,13 @@ async fn governed(pool: &PgPool, template: &[u8], bundle: Bundle) -> Router {
     router(pool, template, Some(bundle))
 }
 
-async fn plan(pool: &PgPool, router: &Router) -> Plan {
+pub(super) async fn plan(pool: &PgPool, router: &Router) -> Plan {
     submit(router, "development").await;
     complete(pool).await;
     create(router, 1).await
 }
 
-async fn evaluate(router: &Router, plan: &Plan) -> Value {
+pub(super) async fn evaluate(router: &Router, plan: &Plan) -> Value {
     let path = format!("{}/policy-evaluations", plan_path(plan));
     request(
         router,
@@ -72,14 +72,14 @@ async fn evaluate(router: &Router, plan: &Plan) -> Value {
     .await
 }
 
-fn approve_request(plan: &Plan, evaluation: &Value) -> Request<Body> {
+pub(super) fn approve_request(plan: &Plan, evaluation: &Value) -> Request<Body> {
     let path = format!("{}/approvals", plan_path(plan));
     let body = json!({"check": check(plan, "what_if"), "ttl_seconds": 600,
         "evaluation_id": evaluation["id"]});
     json_post(&path, body)
 }
 
-async fn approve(router: &Router, plan: &Plan, evaluation: &Value) -> String {
+pub(super) async fn approve(router: &Router, plan: &Plan, evaluation: &Value) -> String {
     let request_body = approve_request(plan, evaluation);
     let body = request(router, APPROVER, request_body, StatusCode::CREATED).await;
     assert_eq!(body["governance"]["evaluation_id"], evaluation["id"]);
@@ -87,11 +87,11 @@ async fn approve(router: &Router, plan: &Plan, evaluation: &Value) -> String {
     format!("{}/approvals/{id}", plan_path(plan))
 }
 
-fn consume(plan: &Plan, approval: &str) -> Request<Body> {
+pub(super) fn consume(plan: &Plan, approval: &str) -> Request<Body> {
     json_post(&format!("{approval}/validate"), check(plan, "what_if"))
 }
 
-async fn refused(router: &Router, subject: Uuid, req: Request<Body>, code: &str) {
+pub(super) async fn refused(router: &Router, subject: Uuid, req: Request<Body>, code: &str) {
     let body = request(router, subject, req, StatusCode::CONFLICT).await;
     assert_eq!(body["error"]["code"], code);
 }
@@ -104,27 +104,32 @@ fn finding<'a>(evaluation: &'a Value, rule: &str) -> &'a Value {
     findings.iter().find(matches).unwrap()
 }
 
-fn exception_body(evaluation: &Value, rule: &str, ttl_seconds: i64) -> Value {
+pub(super) fn exception_body(evaluation: &Value, rule: &str, ttl_seconds: i64) -> Value {
     json!({"plan_id": evaluation["plan_id"], "evaluation_id": evaluation["id"], "rule": rule,
         "resource": finding(evaluation, rule)["resource"], "ttl_seconds": ttl_seconds,
         "justification": "Synthetic migration client needs shared keys."})
 }
 
-async fn request_exception(router: &Router, evaluation: &Value, rule: &str, ttl: i64) -> String {
+pub(super) async fn request_exception(
+    router: &Router,
+    evaluation: &Value,
+    rule: &str,
+    ttl: i64,
+) -> String {
     let body = exception_body(evaluation, rule, ttl);
     let post = json_post(EXCEPTIONS, body);
     let created = request(router, REQUESTER, post, StatusCode::CREATED).await;
     created["id"].as_str().unwrap().to_owned()
 }
 
-fn decision(id: &str, decision: &str) -> Request<Body> {
+pub(super) fn decision(id: &str, decision: &str) -> Request<Body> {
     json_post(
         &format!("{EXCEPTIONS}/{id}/decision"),
         json!({"decision": decision, "reason": "Reviewed against the synthetic change record."}),
     )
 }
 
-async fn exempted(router: &Router, plan: &Plan, ttl: i64) -> (String, Value) {
+pub(super) async fn exempted(router: &Router, plan: &Plan, ttl: i64) -> (String, Value) {
     let blocked = evaluate(router, plan).await;
     let id = request_exception(router, &blocked, SHARED_KEY, ttl).await;
     let review = decision(&id, "approve");
@@ -1235,9 +1240,11 @@ async fn evidence_is_traceable_classified_exportable_and_tamper_evident(pool: Pg
 #[ignore = "requires disposable PostgreSQL"]
 async fn phase_four_plans_and_approvals_survive_upgrade_without_new_authority(pool: PgPool) {
     MIGRATOR.run_to(4, &pool).await.unwrap();
+    add_trace_column(&pool).await;
     let legacy = router(&pool, TEMPLATE, None);
     submit(&legacy, "development").await;
     let receipt = complete(&pool).await;
+    drop_trace_column(&pool).await;
     let event: Uuid = sqlx::query_scalar("SELECT event_id FROM workload_events")
         .fetch_one(&pool)
         .await

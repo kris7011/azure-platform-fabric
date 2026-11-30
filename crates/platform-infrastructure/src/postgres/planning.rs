@@ -14,10 +14,12 @@ use super::{
     Postgres,
     events::{EventRow, lock_stream},
 };
+use crate::telemetry::metrics::Metrics;
 
 pub struct PostgresPlanning {
     pub(super) tx: Transaction<'static, Pg>,
     pub(super) workload: Slug,
+    pub(super) metrics: Metrics,
 }
 
 impl PlanningStore for Postgres {
@@ -35,6 +37,7 @@ impl PlanningStore for Postgres {
         Ok(PostgresPlanning {
             tx,
             workload: name.clone(),
+            metrics: self.metrics.clone(),
         })
     }
 }

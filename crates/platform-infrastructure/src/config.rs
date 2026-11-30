@@ -7,7 +7,7 @@ use sqlx::{
 };
 use thiserror::Error;
 use tracing_subscriber::EnvFilter;
-use url::Url;
+use url::{Host, Url};
 use uuid::Uuid;
 
 #[derive(Debug, Error)]
@@ -24,6 +24,122 @@ pub struct ApiConfig {
     pub database: DatabaseConfig,
     pub readiness_timeout: Duration,
     pub shutdown_timeout: Duration,
+}
+
+/// Where telemetry goes. Nothing is exported unless an operator asks for it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TelemetryMode {
+    Disabled,
+    Otlp { endpoint: String },
+}
+
+#[derive(Clone, Debug)]
+pub struct TelemetryConfig {
+    pub mode: TelemetryMode,
+    pub sample_ratio: f64,
+    pub export_timeout: Duration,
+    pub queue_size: usize,
+    pub metric_interval: Duration,
+    pub state_interval: Duration,
+}
+
+impl TelemetryConfig {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        let sdk_configured =
+            env::vars_os().any(|(key, _)| key.to_string_lossy().starts_with("OTEL_"));
+        Self::load(&read_env)?.without_sdk_settings(sdk_configured)
+    }
+
+    /// SDK variables could redirect an export or add headers and attributes past this validation.
+    fn without_sdk_settings(self, sdk_configured: bool) -> Result<Self, ConfigError> {
+        if sdk_configured && self.mode != TelemetryMode::Disabled {
+            return Err(ConfigError {
+                key: "TELEMETRY_MODE",
+                requirement: "unset every OTEL_ variable and use the TELEMETRY_ settings",
+            });
+        }
+        Ok(self)
+    }
+
+    fn load(read: &ReadEnv) -> Result<Self, ConfigError> {
+        let mode = match read("TELEMETRY_MODE")?.as_deref() {
+            None | Some("disabled") => TelemetryMode::Disabled,
+            Some("otlp") => {
+                let key = "TELEMETRY_OTLP_ENDPOINT";
+                let endpoint = read(key)?.unwrap_or_else(|| "http://127.0.0.1:4317".to_owned());
+                if !local_endpoint(&endpoint) {
+                    return Err(ConfigError {
+                        key,
+                        requirement: "provide http://host:port with a loopback or private address, localhost or a single-label service name",
+                    });
+                }
+                TelemetryMode::Otlp { endpoint }
+            }
+            Some(_) => {
+                return Err(ConfigError {
+                    key: "TELEMETRY_MODE",
+                    requirement: "use disabled or otlp",
+                });
+            }
+        };
+        let key = "TELEMETRY_SAMPLE_RATIO";
+        let sample_ratio = read(key)?
+            .unwrap_or_else(|| "1".to_owned())
+            .parse::<f64>()
+            .ok()
+            .filter(|ratio| (0.0..=1.0).contains(ratio))
+            .ok_or(ConfigError {
+                key,
+                requirement: "provide a number from 0 to 1",
+            })?;
+        Ok(Self {
+            mode,
+            sample_ratio,
+            export_timeout: Duration::from_millis(number(
+                read,
+                "TELEMETRY_EXPORT_TIMEOUT_MS",
+                2_000,
+                100,
+                10_000,
+            )?),
+            queue_size: number(read, "TELEMETRY_QUEUE_SIZE", 2_048, 64, 8_192)?,
+            metric_interval: Duration::from_millis(number(
+                read,
+                "TELEMETRY_METRIC_INTERVAL_MS",
+                5_000,
+                500,
+                60_000,
+            )?),
+            state_interval: Duration::from_millis(number(
+                read,
+                "TELEMETRY_STATE_INTERVAL_MS",
+                5_000,
+                500,
+                60_000,
+            )?),
+        })
+    }
+}
+
+/// Telemetry is unauthenticated plaintext, so it may only reach this host or a private network.
+fn local_endpoint(value: &str) -> bool {
+    let Ok(url) = Url::parse(value) else {
+        return false;
+    };
+    let local = match url.host() {
+        Some(Host::Ipv4(address)) => address.is_loopback() || address.is_private(),
+        Some(Host::Ipv6(address)) => address.is_loopback() || address.is_unique_local(),
+        Some(Host::Domain(name)) => !name.contains('.'),
+        None => false,
+    };
+    local
+        && url.scheme() == "http"
+        && url.port().is_some_and(|port| port != 0)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.path(), "" | "/")
+        && url.query().is_none()
+        && url.fragment().is_none()
 }
 
 pub struct DatabaseConfig {
@@ -310,6 +426,88 @@ mod tests {
             .err()
             .unwrap();
             assert_eq!(error.key, key);
+        }
+    }
+
+    fn telemetry(values: &[(&'static str, &'static str)]) -> Result<TelemetryConfig, ConfigError> {
+        let values = values.to_vec();
+        TelemetryConfig::load(&move |key| {
+            let found = values.iter().find(|(name, _)| *name == key);
+            Ok(found.map(|(_, value)| (*value).to_owned()))
+        })
+    }
+
+    #[test]
+    fn telemetry_is_disabled_and_bounded_by_default() {
+        let config = telemetry(&[]).unwrap();
+        assert_eq!(config.mode, TelemetryMode::Disabled);
+        assert_eq!(config.queue_size, 2_048);
+        assert_eq!(config.export_timeout, Duration::from_secs(2));
+        // An endpoint alone does not enable an export.
+        let config = telemetry(&[("TELEMETRY_OTLP_ENDPOINT", "http://127.0.0.1:4317")]).unwrap();
+        assert_eq!(config.mode, TelemetryMode::Disabled);
+        for (key, value) in [
+            ("TELEMETRY_MODE", "on"),
+            ("TELEMETRY_MODE", ""),
+            ("TELEMETRY_SAMPLE_RATIO", "1.01"),
+            ("TELEMETRY_SAMPLE_RATIO", "-0.1"),
+            ("TELEMETRY_SAMPLE_RATIO", "NaN"),
+            ("TELEMETRY_EXPORT_TIMEOUT_MS", "0"),
+            ("TELEMETRY_QUEUE_SIZE", "8193"),
+            ("TELEMETRY_METRIC_INTERVAL_MS", "10"),
+            ("TELEMETRY_STATE_INTERVAL_MS", "60001"),
+        ] {
+            assert_eq!(telemetry(&[(key, value)]).unwrap_err().key, key);
+        }
+    }
+
+    #[test]
+    fn enabled_telemetry_refuses_sdk_variables() {
+        let disabled = telemetry(&[]).unwrap();
+        assert!(disabled.without_sdk_settings(true).is_ok());
+        let enabled = || telemetry(&[("TELEMETRY_MODE", "otlp")]).unwrap();
+        assert!(enabled().without_sdk_settings(false).is_ok());
+        let error = enabled().without_sdk_settings(true).unwrap_err();
+        assert_eq!(error.key, "TELEMETRY_MODE");
+    }
+
+    #[test]
+    fn telemetry_endpoints_stay_on_the_host_or_a_private_network() {
+        let endpoint = |value| {
+            telemetry(&[
+                ("TELEMETRY_MODE", "otlp"),
+                ("TELEMETRY_OTLP_ENDPOINT", value),
+            ])
+        };
+        for value in [
+            "http://127.0.0.1:4317",
+            "http://localhost:4317",
+            "http://otel-collector:4317",
+            "http://10.1.2.3:4317/",
+            "http://192.168.0.2:4317",
+            "http://[::1]:4317",
+            "http://[fd00::1]:4317",
+        ] {
+            assert!(endpoint(value).is_ok(), "{value}");
+        }
+        for value in [
+            "https://otel-collector:4317",
+            "http://telemetry.example.com:4317",
+            "http://collector.internal:4317",
+            "http://8.8.8.8:4317",
+            "http://169.254.169.254:4317",
+            "http://0.0.0.0:4317",
+            "http://[2001:db8::1]:4317",
+            "http://otel-collector",
+            "http://user:secret@otel-collector:4317",
+            "http://otel-collector:4317/v1/traces",
+            "http://otel-collector:4317?token=secret",
+            "otel-collector:4317",
+            "",
+        ] {
+            let error = endpoint(value).unwrap_err();
+            assert_eq!(error.key, "TELEMETRY_OTLP_ENDPOINT", "{value}");
+            assert!(!error.to_string().contains("secret"));
         }
     }
 

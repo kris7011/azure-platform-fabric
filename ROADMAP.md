@@ -1,6 +1,6 @@
 # Roadmap
 
-Phases 1–5 implement the local foundation, declarative intent, durable execution, offline Azure planning, and local governance and FinOps. Phases 6–7 describe intended deliverables and acceptance criteria. The local development path remains subscription-free across phases. Cloud work requires explicit approval for the target tenant, subscription and operation.
+Phases 1–6 implement the local foundation, declarative intent, durable execution, offline Azure planning, local governance and FinOps, and local observability and recovery. Phase 7 describes intended deliverables and acceptance criteria. The local development path remains subscription-free across phases. Cloud work requires explicit approval for the target tenant, subscription and operation.
 
 | Phase | Status | Planned outcome |
 | --- | --- | --- |
@@ -8,8 +8,8 @@ Phases 1–5 implement the local foundation, declarative intent, durable executi
 | 2. Declarative intent | Implemented and hosted CI verified | Versioned YAML manifests, CQRS, event sourcing and replayable query models |
 | 3. Durable execution | Implemented and hosted CI verified | Transactional outbox, leased jobs, idempotent local desired state, retries, reconciliation and failure drills |
 | 4. Azure landing zones | Offline implementation, hosted CI verified | Bicep landing zones and private networking, Entra-format token validation, scoped roles and durable planning and approval |
-| 5. Governance and cost | Implemented, locally verified | Azure Policy as code, local evaluation, exceptions, governed approvals, audit evidence, candidate ISO/IEC 27001 mapping and FinOps |
-| 6. Observability and operations | Planned | OpenTelemetry, Prometheus, Grafana, SLOs and incident response |
+| 5. Governance and cost | Implemented and hosted CI verified | Azure Policy as code, local evaluation, exceptions, governed approvals, audit evidence, candidate ISO/IEC 27001 mapping and FinOps |
+| 6. Observability and operations | Implemented, locally verified | OpenTelemetry, Prometheus, Tempo, Grafana, SLOs, alerts, backup and restore, and incident drills |
 | 7. Developer experience | Planned | React and TypeScript portal, documented AI-assisted workflows and scoped MCP tools |
 
 ## Phase 1 — Platform foundation
@@ -40,13 +40,13 @@ Phase 4 merged in [PR #3](https://github.com/kris7011/azure-platform-fabric/pull
 
 Implemented [Azure Policy definitions, an initiative and reviewable assignments](docs/azure-policy.md), and a [local evaluator](docs/local-governance.md) that reads the exact compiled artifacts and fails closed on anything it cannot resolve. [Exceptions](docs/policy-exceptions.md) bind one finding of one plan to an independent approval and an expiry. [Approvals](docs/governance-approvals.md) require current governance evidence when issued and again when consumed. The [evidence registry](docs/audit-evidence.md) connects events, receipts, plans, evaluations, exceptions, approvals, costs and budgets, and the [candidate ISO/IEC 27001 mapping](docs/iso27001-evidence.md) reports from it. [FinOps](docs/finops.md) imports synthetic records, allocates them exactly with historical ownership and evaluates [budgets](docs/budgets.md).
 
-Local exit criteria covered reproducible evidence from labeled fixtures, a source classification on every record, and traces from a policy result and a cost item to the workload owner. Local validation passed 64 database-free tests and 36 opt-in PostgreSQL tests, including all 48 baseline tests. The [demo](scripts/phase5-demo.mjs) exercises the governance and cost flows end to end. Policy assignment, exemptions, compliance state, Cost Management exports and budgets in a real tenant remain unverified and need separate authorization. Hosted CI for this phase is pending.
+Local exit criteria covered reproducible evidence from labeled fixtures, a source classification on every record, and traces from a policy result and a cost item to the workload owner. Local validation passed 64 database-free tests and 36 opt-in PostgreSQL tests, including all 48 baseline tests. The [demo](scripts/phase5-demo.mjs) exercises the governance and cost flows end to end. Policy assignment, exemptions, compliance state, Cost Management exports and budgets in a real tenant remain unverified and need separate authorization. Phase 5 merged in [PR #4](https://github.com/kris7011/azure-platform-fabric/pull/4). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46274060538) and [hosted main CI for `78314b4`](https://github.com/kris7011/azure-platform-fabric/actions/runs/46275271224) passed.
 
 ## Phase 6 — Observability and operations
 
-Propagate OpenTelemetry trace context through commands, projections and jobs. Expose bounded-cardinality metrics for request latency, event projection lag, queue depth, retries and job duration. Build Prometheus queries and Grafana dashboards around defined service objectives. Practice PostgreSQL backup and restore, replay and recovery from partial outages.
+Implemented [OpenTelemetry traces and metrics](docs/observability.md) for the API and worker, with one trace from the HTTP command through the outbox to the attempt, also after a worker restart. A local collector, Prometheus, Tempo and Grafana run in an optional overlay. [Service objectives](docs/slo.md) have tested recording rules, error budgets and multiwindow alerts, and every alert has a runbook. [Recovery](docs/recovery.md) takes logical backups from one snapshot, restores them into new databases and verifies content, digests and replay.
 
-Exit criteria include a local fault drill with a trace, actionable dashboard, recovery measurement and an updated incident runbook.
+Local exit criteria covered a fault drill with a trace, provisioned dashboards that answer from real data, measured recovery and updated runbooks. Local validation passed 100 database-free tests and 53 opt-in PostgreSQL tests, including all 100 earlier tests. The [demo](scripts/phase6-demo.mjs) exercises database, worker and collector interruption and a restore with a known post-backup change. Targets are illustrative, rule tests use synthetic series, and one short local drill says nothing about 30 day reliability or production recovery. Alert delivery, point-in-time recovery, off-host backups and provider monitoring are not implemented. Hosted CI for this phase is pending.
 
 ## Phase 7 — Developer experience
 

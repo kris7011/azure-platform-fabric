@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use platform_application::{
     CatalogError, Claim, Command, CommandTransaction, EventPageRequest, EventRecord, EventStore,
     Intent, ProjectedWorkload, WorkloadProjection,
@@ -6,9 +8,11 @@ use platform_domain::{Aggregate, Event, EventKind, Slug, Workload};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, Postgres as Pg, Transaction};
+use tracing::{Instrument, info_span};
 use uuid::Uuid;
 
 use super::Postgres;
+use crate::telemetry::{TRACE_TARGET, metrics::Metrics, trace::TraceParent};
 
 #[derive(FromRow)]
 pub(super) struct EventRow {
@@ -37,6 +41,11 @@ struct ManifestPayload {
 }
 
 impl EventRow {
+    /// The keyset cursor of this row.
+    pub(super) fn position(&self) -> (String, i64) {
+        (self.stream_id.clone(), self.stream_version)
+    }
+
     pub(super) fn decode(self) -> Result<EventRecord, CatalogError> {
         let kind = EventKind::decode(&self.event_type, self.event_schema_version)
             .map_err(CatalogError::storage)?;
@@ -109,7 +118,10 @@ async fn project(
     Ok(())
 }
 
-pub struct PostgresCommand(Transaction<'static, Pg>);
+pub struct PostgresCommand {
+    tx: Transaction<'static, Pg>,
+    metrics: Metrics,
+}
 
 pub(super) async fn lock_stream(
     connection: &mut PgConnection,
@@ -136,7 +148,10 @@ impl EventStore for Postgres {
             .execute(&mut *tx)
             .await
             .map_err(CatalogError::storage)?;
-        Ok(PostgresCommand(tx))
+        Ok(PostgresCommand {
+            tx,
+            metrics: self.metrics.clone(),
+        })
     }
 }
 
@@ -152,7 +167,7 @@ impl CommandTransaction for PostgresCommand {
         .bind(command_id)
         .bind(&request)
         .bind(event_id)
-        .execute(&mut *self.0)
+        .execute(&mut *self.tx)
         .await
         .map_err(CatalogError::storage)?;
         if inserted.rows_affected() == 1 {
@@ -164,7 +179,7 @@ impl CommandTransaction for PostgresCommand {
         )
         .bind(command_id)
         .bind(&request)
-        .fetch_one(&mut *self.0)
+        .fetch_one(&mut *self.tx)
         .await
         .map_err(CatalogError::storage)?;
         if !same_request {
@@ -172,21 +187,21 @@ impl CommandTransaction for PostgresCommand {
         }
         let row: EventRow = sqlx::query_as("SELECT * FROM workload_events WHERE event_id = $1")
             .bind(stored_event_id)
-            .fetch_one(&mut *self.0)
+            .fetch_one(&mut *self.tx)
             .await
             .map_err(CatalogError::storage)?;
         Ok(Claim::Replay(row.decode()?))
     }
 
     async fn load_stream(&mut self, name: &Slug) -> Result<Vec<EventRecord>, CatalogError> {
-        lock_stream(&mut self.0, name)
+        lock_stream(&mut self.tx, name)
             .await
             .map_err(CatalogError::storage)?;
         sqlx::query_as::<_, EventRow>(
             "SELECT * FROM workload_events WHERE stream_id = $1 ORDER BY stream_version",
         )
         .bind(name.as_str())
-        .fetch_all(&mut *self.0)
+        .fetch_all(&mut *self.tx)
         .await
         .map_err(CatalogError::storage)?
         .into_iter()
@@ -195,6 +210,30 @@ impl CommandTransaction for PostgresCommand {
     }
 
     async fn append_and_project(
+        self,
+        command: &Command,
+        event_id: Uuid,
+        event: Event,
+        state: &Aggregate,
+    ) -> Result<EventRecord, CatalogError> {
+        let start = Instant::now();
+        let metrics = self.metrics.clone();
+        let kind = event.kind().as_str();
+        let result = self
+            .append(command, event_id, event, state)
+            .instrument(info_span!(target: TRACE_TARGET, "event.persist", event_type = kind))
+            .await;
+        metrics.storage("event_append", start, result.is_ok());
+        if result.is_ok() {
+            metrics.event_appended(kind);
+        }
+        result
+    }
+}
+
+impl PostgresCommand {
+    /// Returns only after the event, projection, outbox message and receipt committed together.
+    async fn append(
         mut self,
         command: &Command,
         event_id: Uuid,
@@ -222,20 +261,24 @@ impl CommandTransaction for PostgresCommand {
         .bind(command.identity.command_id)
         .bind(command.identity.correlation_id)
         .bind(payload)
-        .fetch_one(&mut *self.0)
+        .fetch_one(&mut *self.tx)
         .await
         .map_err(CatalogError::storage)?;
-        project(&mut self.0, name, state).await?;
+        project(&mut self.tx, name, state)
+            .instrument(info_span!(target: TRACE_TARGET, "projection.update"))
+            .await?;
         if event.environment().is_some() {
-            sqlx::query("INSERT INTO execution_outbox (source_event_id, message_type, schema_version) VALUES ($1, $2, $3)")
-                .bind(event_id)
-                .bind(platform_application::execution::RECONCILE_WORKLOAD)
-                .bind(platform_application::execution::HANDLER_VERSION)
-                .execute(&mut *self.0)
-                .await
-                .map_err(CatalogError::storage)?;
+            self.enqueue(event_id)
+                .instrument(
+                    info_span!(target: TRACE_TARGET, "outbox.enqueue", otel.kind = "producer"),
+                )
+                .await?;
         }
-        self.0.commit().await.map_err(CatalogError::storage)?;
+        self.tx
+            .commit()
+            .instrument(info_span!(target: TRACE_TARGET, "transaction.commit"))
+            .await
+            .map_err(CatalogError::storage)?;
         Ok(EventRecord {
             event_id,
             stream_id: name.clone(),
@@ -245,6 +288,22 @@ impl CommandTransaction for PostgresCommand {
             correlation_id: command.identity.correlation_id,
             event,
         })
+    }
+
+    /// Stores the producer span position, so a later attempt can continue this trace.
+    async fn enqueue(&mut self, event_id: Uuid) -> Result<(), CatalogError> {
+        sqlx::query(
+            "INSERT INTO execution_outbox (source_event_id, message_type, schema_version, traceparent)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(event_id)
+        .bind(platform_application::execution::RECONCILE_WORKLOAD)
+        .bind(platform_application::execution::HANDLER_VERSION)
+        .bind(TraceParent::current().map(|parent| parent.to_header()))
+        .execute(&mut *self.tx)
+        .await
+        .map_err(CatalogError::storage)?;
+        Ok(())
     }
 }
 

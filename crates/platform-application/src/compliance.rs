@@ -7,7 +7,7 @@ use crate::{
     planning::{PlanError, sha256},
 };
 
-const MAPPING: &str = include_str!("compliance/iso27001-2022.v1.json");
+const MAPPING: &str = include_str!("compliance/iso27001-2022.v2.json");
 const REPORT_SCHEMA: &str = "platform.fabric/control-report/v1";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
@@ -181,7 +181,7 @@ mod tests {
     fn report_separates_available_partial_missing_and_planned_evidence() {
         let empty = report(&Inventory::new());
         assert_eq!(control(&empty, "A.8.9")["evidence_availability"], "missing");
-        let planned = control(&empty, "A.8.16");
+        let planned = control(&empty, "A.5.18");
         assert_eq!(planned["evidence_availability"], "not_collected");
         assert_eq!(planned["implementation_status"], "planned");
 
