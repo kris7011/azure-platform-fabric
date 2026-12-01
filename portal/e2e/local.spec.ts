@@ -157,7 +157,8 @@ test('hostile text is never interpreted', async ({ page }) => {
 });
 
 test.describe('a page of another origin', () => {
-  test.use({ expectedProblem: /blocked by CORS policy|Content Security Policy/ });
+  // Every engine reports the refusal in its own words.
+  test.use({ expectedProblem: /blocked by CORS policy|Content Security Policy|Cross-Origin Request Blocked|access control checks|Access-Control-Allow-Origin/ });
 
   for (const [label, address] of [['on the same host', `${entra}/foreign`], ['on the internet', 'http://evil.example/']] as const) {
     test(`${label} cannot read or change the platform`, async ({ page }) => {
