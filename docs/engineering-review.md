@@ -41,7 +41,7 @@ Every crate, migration, portal module, Bicep template, rule file, script and wor
 | A component test promised that shown data survives a failed read and checked only that an error appears. | Replaced by two tests that check the data |
 | The MCP concurrency limit and cancellation had no test. | Two protocol tests. Both passed at once, so they confirm existing behavior. |
 | SQLSTATE classification was covered for one code through a trigger. | A unit test over transient and permanent codes |
-| Browser tests ran in Chromium only. | Workflow tests also run in Firefox and WebKit in hosted CI |
+| Browser tests ran in Chromium only. | Workflow tests also run in Firefox and WebKit in hosted CI. WebKit applies the page's policy to its own `select` control and reports a violation ([WebKit 327212](https://bugs.webkit.org/show_bug.cgi?id=327212)). The test fixture ignores that one message in that engine, and the policy stays as strict as it was. |
 | The role definitions were compiled and not checked for their purpose. | Assertions in the Bicep validation |
 
 32 mutations of the changed code were applied one at a time, 21 in Rust and 11 in TypeScript. The tests noticed 31. The survivor showed that nothing checked where the password of an address ends, and two cases now do. Earlier mutation runs are recorded in the [walkthrough](PROJECT_WALKTHROUGH.md#testing) and were not repeated. An additional 60,000 generated documents were passed through the editor's YAML hints without an exception.
@@ -82,7 +82,7 @@ Every crate, migration, portal module, Bicep template, rule file, script and wor
 | --- | --- | --- |
 | Failing tests before the fixes | Local and hosted | Portal: 6 of 80 failed. Rust: redaction, model answers and SQLSTATE failed. [Hosted run on the test-only commit](https://github.com/kris7011/azure-platform-fabric/actions/runs/46632341696): exactly the two new PostgreSQL tests failed, 59 passed. |
 | Format, Clippy, Rust tests without a database, portal types, lint, component tests and build, Bicep | Local on Windows | Passed |
-| PostgreSQL suite, container drills, browser tests, PostgreSQL restore | Hosted GitHub Actions on Linux | Run on the pull request of this review |
+| PostgreSQL suite, container drills, browser tests, PostgreSQL restore | Hosted GitHub Actions on Linux | Run on [pull request #7](https://github.com/kris7011/azure-platform-fabric/pull/7) |
 | Docker-based checks on Windows | Not run | The development machine had too little free memory for a container engine. Their last local run was for Phase 7. |
 
 Not verified: Safari on Apple devices, mobile browsers, assistive technology, a real model server, Azure Pipelines, macOS, and everything that needs an Azure subscription or an Entra tenant.
