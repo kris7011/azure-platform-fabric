@@ -91,11 +91,30 @@ impl Client {
         Self::to(endpoint, token_file, api)
     }
 
+    /// Connects with a deadline that no test waits for.
+    async fn connect_with(limit: Duration) -> Self {
+        let api = Arc::new(Api::default());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let router = Router::new().fallback(answer).with_state(api.clone());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        Self::within(endpoint, None, api, limit)
+    }
+
     fn to(endpoint: String, token_file: Option<std::path::PathBuf>, api: Arc<Api>) -> Self {
+        Self::within(endpoint, token_file, api, Duration::from_millis(600))
+    }
+
+    fn within(
+        endpoint: String,
+        token_file: Option<std::path::PathBuf>,
+        api: Arc<Api>,
+        limit: Duration,
+    ) -> Self {
         let server = FabricServer::new(Settings {
             endpoint,
             token_file,
-            timeout: Duration::from_millis(600),
+            timeout: limit,
         })
         .unwrap();
         let (near, far) = duplex(512 * 1024);
@@ -354,6 +373,76 @@ async fn bursts_are_limited() {
     }
     assert!(limited > 0);
     assert_eq!(client.calls() + limited, 60);
+}
+
+/// Sends a call without waiting for its answer.
+async fn start(client: &mut Client, id: u32, workload: &str) {
+    let message = json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+        "name": "get_workload", "arguments": {"name": workload}, "_meta": meta(VERSION),
+    }});
+    client.line(&message.to_string()).await;
+}
+
+async fn until_calls(client: &Client, expected: usize) {
+    let reached = async {
+        while client.calls() < expected {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(Duration::from_secs(5), reached)
+        .await
+        .expect("the calls did not reach the API");
+}
+
+#[tokio::test]
+async fn a_fifth_concurrent_call_is_refused_and_not_queued() {
+    let mut client = Client::connect(None).await;
+    for id in 1..=4 {
+        start(&mut client, id, "slow").await;
+    }
+    until_calls(&client, 4).await;
+    start(&mut client, 5, "ledger").await;
+    let reply = client.read().await;
+    assert_eq!(reply["id"], 5);
+    let error = &reply["result"]["structuredContent"]["error"];
+    assert_eq!(error["code"], "busy");
+    assert_eq!(client.calls(), 4);
+    // Every slow call ends at its own deadline and gives its place back.
+    for _ in 0..4 {
+        let reply = client.read().await;
+        let error = &reply["result"]["structuredContent"]["error"];
+        assert_eq!(error["code"], "api_timeout");
+    }
+    let reply = client.call("get_workload", json!({"name": "ledger"})).await;
+    assert_eq!(reply["result"]["isError"], false);
+}
+
+#[tokio::test]
+async fn a_cancelled_call_gives_its_place_back_before_its_deadline() {
+    let mut client = Client::connect_with(Duration::from_secs(30)).await;
+    for id in 1..=4 {
+        start(&mut client, id, "slow").await;
+    }
+    until_calls(&client, 4).await;
+    for id in 1..=4 {
+        let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+            "params": {"requestId": id, "reason": "test"}});
+        client.line(&cancel.to_string()).await;
+    }
+    let begun = std::time::Instant::now();
+    loop {
+        start(&mut client, 9, "ledger").await;
+        let reply = client.read().await;
+        // A cancelled request gets no answer, so every answer belongs to the new call.
+        assert_eq!(reply["id"], 9, "{reply}");
+        if reply["result"]["isError"] == false {
+            break;
+        }
+        let error = &reply["result"]["structuredContent"]["error"];
+        assert_eq!(error["code"], "busy");
+        sleep(Duration::from_millis(50)).await;
+    }
+    assert!(begun.elapsed() < Duration::from_secs(4));
 }
 
 #[tokio::test]
