@@ -20,6 +20,7 @@ cleanup() {
 trap cleanup EXIT
 docker compose --profile worker config --quiet
 GRAFANA_ADMIN_PASSWORD=unused docker compose -f compose.yaml -f compose.observability.yaml --profile worker config --quiet
+docker compose -f compose.yaml -f compose.portal.yaml --profile worker config --quiet
 "${compose[@]}" config --quiet
 "${compose[@]}" up --build --detach --wait --wait-timeout 90 db
 cargo test --locked --workspace --all-features -- --ignored

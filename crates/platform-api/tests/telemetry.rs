@@ -469,3 +469,34 @@ async fn operational_data_has_no_http_endpoint() {
         );
     }
 }
+
+#[tokio::test]
+async fn assistance_is_measured_and_is_no_service_level_indicator() {
+    let probe = Probe::new();
+    let app = router(&probe).await;
+    let request = |path: &str, kind: &str, body: &str| {
+        Request::post(path)
+            .header("content-type", kind)
+            .body(Body::from(body.to_owned()))
+            .unwrap()
+    };
+    let draft = r#"{"task":"review_manifest","manifest":"["}"#;
+    for _ in 0..3 {
+        let call = request("/v1/assistance", "application/json", draft);
+        assert_eq!(send(&app, call).await.0, StatusCode::OK);
+    }
+    let measured = [("http.route", "/v1/assistance"), ("outcome", "success")];
+    assert_eq!(probe.value(DURATION, &measured), Some(3.0));
+    assert_eq!(probe.count(SLI, &[]), 0.0);
+    // The other new routes are part of the objective, and all of them are in the reviewed inventory.
+    let validation = "/v1/workload-manifests/validation";
+    let call = request(validation, "application/yaml", "[");
+    assert_eq!(send(&app, call).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(send(&app, get("/v1/session")).await.0, StatusCode::OK);
+    let failed = send(&app, get("/v1/workload-catalog")).await.0;
+    assert_eq!(failed, StatusCode::INTERNAL_SERVER_ERROR);
+    let denied = send(&app, get("/v1/landing-zones")).await.0;
+    assert_eq!(denied, StatusCode::FORBIDDEN);
+    assert_eq!(probe.value(SLI, &[]), Some(2.0));
+    assert_in_inventory(&probe.series());
+}

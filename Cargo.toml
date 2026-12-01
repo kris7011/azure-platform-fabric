@@ -2,9 +2,11 @@
 members = [
     "crates/platform-domain",
     "crates/platform-application",
+    "crates/platform-http",
     "crates/platform-infrastructure",
     "crates/platform-api",
     "crates/platform-worker",
+    "crates/platform-mcp",
 ]
 resolver = "3"
 
@@ -16,9 +18,13 @@ publish = false
 
 [workspace.dependencies]
 axum = "0.8.9"
+http-body-util = "0.1"
+hyper = { version = "1.13", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 opentelemetry = { version = "0.33.1", default-features = false, features = ["trace", "metrics"] }
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["grpc-tonic", "trace", "metrics"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "metrics"] }
+rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-io"] }
 saphyr-parser = "0.4.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -33,6 +39,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 url = "2.5"
 uuid = { version = "1", features = ["v4", "serde"] }
 platform-domain = { path = "crates/platform-domain" }
+platform-http = { path = "crates/platform-http" }
 platform-application = { path = "crates/platform-application" }
 platform-infrastructure = { path = "crates/platform-infrastructure" }
 

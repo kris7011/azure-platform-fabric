@@ -15,7 +15,7 @@ The window is 30 days. Ratios are calculated over 5 minutes, 30 minutes, 1 hour,
 
 ## Eligibility of API requests
 
-A request is eligible when it matched a `/v1` route and ended as a success or a service failure.
+A request is eligible when it matched a `/v1` route other than `/v1/assistance` and ended as a success or a service failure. Assistance is advisory and can wait for a model that is not part of the platform.
 
 | Outcome | Eligible | Counts as | Reason |
 | --- | --- | --- | --- |

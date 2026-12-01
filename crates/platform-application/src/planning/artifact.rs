@@ -118,6 +118,22 @@ impl Targets {
         .map(|(name, _)| name)
     }
 
+    fn landing_zones(&self) -> Vec<LandingZone> {
+        let zone = |name, environment: Option<Environment>, target: &Target| LandingZone {
+            name,
+            workload_environment: environment.map(Environment::as_str),
+            subscription_id: target.subscription_id,
+            region: target.region,
+            network: target.network.clone(),
+        };
+        let mut zones = vec![zone("shared", None, &self.hub)];
+        for environment in Environment::ALL {
+            let (name, target) = self.deployment(environment);
+            zones.push(zone(name, Some(environment), target));
+        }
+        zones
+    }
+
     fn deployment(&self, environment: Environment) -> (&'static str, &Target) {
         match environment {
             Environment::Development => ("development", &self.development),
@@ -125,6 +141,16 @@ impl Targets {
             Environment::Staging => ("sandbox", &self.sandbox),
         }
     }
+}
+
+/// One configured deployment target. It describes configuration and says nothing about Azure.
+#[derive(Serialize)]
+pub struct LandingZone {
+    pub name: &'static str,
+    pub workload_environment: Option<&'static str>,
+    pub subscription_id: Uuid,
+    pub region: Region,
+    pub network: Network,
 }
 
 pub struct Planner {
@@ -172,6 +198,18 @@ impl Planner {
             template_digest: sha256(template),
             cost_allocation,
         })
+    }
+
+    pub fn landing_zones(&self) -> Vec<LandingZone> {
+        self.targets.landing_zones()
+    }
+
+    pub fn tenant_id(&self) -> Uuid {
+        self.targets.tenant_id
+    }
+
+    pub fn template_digest(&self) -> &str {
+        &self.template_digest
     }
 
     pub(crate) fn template(&self) -> &Value {

@@ -1,7 +1,7 @@
 use std::{error::Error, future::IntoFuture, process::ExitCode};
 
 use platform_infrastructure::{
-    config::{ApiConfig, TelemetryConfig, TelemetryMode},
+    config::{ApiConfig, ExperienceConfig, TelemetryConfig, TelemetryMode},
     postgres::{Operation, OperationOutcome, Postgres},
     runtime::{ShutdownSignal, init_observability},
     telemetry::{
@@ -120,6 +120,7 @@ async fn run(metrics: &Metrics, telemetry: &TelemetryConfig) -> Result<(), Box<d
     let auth = platform_api::AuthMode::from_env()?;
     let planner = platform_api::planner_from_env()?;
     let governor = platform_api::governor_from_env(planner.is_some())?;
+    let experience = platform_api::Experience::load(&ExperienceConfig::from_env()?)?;
     let mut shutdown = ShutdownSignal::register()?;
     let startup = async {
         let database = Postgres::connect(&config.database)
@@ -155,12 +156,13 @@ async fn run(metrics: &Metrics, telemetry: &TelemetryConfig) -> Result<(), Box<d
     let (drain, drained) = oneshot::channel();
     let server = axum::serve(
         listener,
-        platform_api::governed_app(
+        platform_api::portal_app(
             database.clone(),
             config.readiness_timeout,
             auth,
             planner,
             governor,
+            experience,
         ),
     )
     .with_graceful_shutdown(async {

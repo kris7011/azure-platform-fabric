@@ -1,9 +1,11 @@
 use platform_application::{
     EventRecord,
     access::PrincipalId,
+    execution::queries::PageSize,
     governance::GovernanceBinding,
     planning::{
-        Approval, Binding, Operation, Plan, PlanError, PlanningStore, PlanningTransaction, Source,
+        Approval, Binding, Operation, Plan, PlanError, PlanReader, PlanningStore,
+        PlanningTransaction, Source,
     },
 };
 use platform_domain::Slug;
@@ -39,6 +41,38 @@ impl PlanningStore for Postgres {
             workload: name.clone(),
             metrics: self.metrics.clone(),
         })
+    }
+}
+
+impl PlanReader for Postgres {
+    async fn plans(
+        &self,
+        workload: &Slug,
+        teams: &[String],
+        after: i64,
+        size: PageSize,
+    ) -> Result<Vec<Plan>, PlanError> {
+        // A plan is sealed for the newest revision, so new plans always sort last.
+        let rows: Vec<Json<Plan>> = sqlx::query_scalar(
+            "SELECT p.record FROM azure_infrastructure_plans p
+             JOIN workload_events e ON e.event_id = p.source_event_id
+             WHERE e.stream_id = $1 AND p.record->'content'->>'owner' = ANY($2)
+             ORDER BY e.stream_version, (p.record->>'created_at_ms')::bigint, p.plan_id
+             OFFSET $3 LIMIT $4",
+        )
+        .bind(workload.as_str())
+        .bind(teams)
+        .bind(after)
+        .bind(size.with_lookahead())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(PlanError::storage)?;
+        rows.into_iter()
+            .map(|Json(plan)| {
+                plan.verify()?;
+                Ok(plan)
+            })
+            .collect()
     }
 }
 

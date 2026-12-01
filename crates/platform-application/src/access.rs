@@ -2,7 +2,7 @@ use platform_domain::Slug;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, Hash, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
     Reader,
@@ -20,6 +20,9 @@ pub enum Permission {
 }
 
 impl Permission {
+    /// Permissions of the unauthenticated caller in trusted-local mode.
+    pub const LOCAL: [Self; 3] = [Self::Reader, Self::Contributor, Self::Operator];
+
     pub fn app_role(self) -> &'static str {
         match self {
             Self::Reader => "Fabric.Workloads.Read",
@@ -67,10 +70,7 @@ pub enum Actor {
 impl Actor {
     pub fn allows(&self, permission: Permission, owner: Option<&Slug>) -> bool {
         match self {
-            Self::Local => matches!(
-                permission,
-                Permission::Reader | Permission::Contributor | Permission::Operator
-            ),
+            Self::Local => Permission::LOCAL.contains(&permission),
             Self::Authenticated(principal) => principal.allows(permission, owner),
         }
     }

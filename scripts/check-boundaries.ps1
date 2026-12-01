@@ -6,9 +6,12 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $allowedWorkspace = @{
     'platform-domain' = @()
     'platform-application' = @('platform-domain')
-    'platform-infrastructure' = @('platform-domain', 'platform-application')
+    'platform-http' = @()
+    'platform-infrastructure' = @('platform-domain', 'platform-application', 'platform-http')
     'platform-api' = @('platform-domain', 'platform-application', 'platform-infrastructure')
     'platform-worker' = @('platform-application', 'platform-infrastructure')
+    # No path to the database, so every MCP read passes the API's own authorization.
+    'platform-mcp' = @('platform-domain', 'platform-http')
 }
 $innerCrates = @('platform-domain', 'platform-application')
 $allowedExternal = @{

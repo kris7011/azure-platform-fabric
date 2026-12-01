@@ -1,0 +1,20 @@
+# Optional overlay that serves the built portal from the API. Build it first with `npm run build` in portal/.
+#   docker compose -f compose.yaml -f compose.portal.yaml --profile worker up --build --wait
+# The portal shares the API's loopback port, so a browser needs no second origin.
+services:
+  api:
+    environment:
+      PORTAL_DIR: /portal
+      # A link only. Set it when the observability overlay runs.
+      PORTAL_GRAFANA_URL: ${PORTAL_GRAFANA_URL:-}
+      ASSISTANCE_MODE: ${ASSISTANCE_MODE:-rules}
+      ASSISTANCE_MODEL_ENDPOINT: ${ASSISTANCE_MODEL_ENDPOINT:-}
+      ASSISTANCE_MODEL_NAME: ${ASSISTANCE_MODEL_NAME:-}
+    volumes:
+      - type: bind
+        source: ./portal/dist
+        target: /portal
+        read_only: true
+        bind:
+          # A missing build is an error and not an empty folder owned by root.
+          create_host_path: false

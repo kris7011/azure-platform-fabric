@@ -3,3 +3,6 @@
 /.env
 /.env.*
 /backups/
+/portal/node_modules/
+/portal/dist/
+/portal/test-results/

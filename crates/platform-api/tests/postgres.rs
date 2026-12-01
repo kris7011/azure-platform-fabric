@@ -1,5 +1,7 @@
 #[path = "postgres/execution.rs"]
 mod execution;
+#[path = "postgres/experience.rs"]
+mod experience;
 #[path = "postgres/finops.rs"]
 mod finops;
 #[path = "postgres/governance.rs"]

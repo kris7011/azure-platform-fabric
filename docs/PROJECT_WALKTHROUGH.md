@@ -4,18 +4,17 @@ This is a reading guide for explaining and defending the system. Details stay in
 
 ## System overview
 
-Teams declare workload intent as YAML. The API stores it as events, a worker turns it into local desired state, and the API seals an offline Azure plan from that evidence. Governance evaluates the plan, people approve it independently, and synthetic costs are attributed to the same workloads. Nothing contacts Azure.
+Teams declare workload intent as YAML. The API stores it as events, a worker turns it into local desired state, and the API seals an offline Azure plan from that evidence. Governance evaluates the plan, people approve it independently, and synthetic costs are attributed to the same workloads. A browser portal and a read-only MCP server use the same API. Nothing contacts Azure.
 
 | Status | Scope |
 | --- | --- |
-| Implemented and tested locally | Catalog, manifests, event store, worker, planning, token validation, policy evaluation, exceptions, governed approvals, evidence, control report, cost import, allocation, budgets, traces, metrics, objectives, alerts, dashboards, backup, restore, integrity verification |
+| Implemented and tested locally | Catalog, manifests, event store, worker, planning, token validation, policy evaluation, exceptions, governed approvals, evidence, control report, cost import, allocation, budgets, traces, metrics, objectives, alerts, dashboards, backup, restore, integrity verification, portal, advisory assistance, MCP tools |
 | Implemented, compiled and linted only | Bicep landing zones, RBAC, Azure Policy, exemption and budget templates |
-| Proposed | Live what-if and apply, federation, PIM, provider policy state, Cost Management import, alert delivery, point-in-time recovery |
-| Future phases | Portal and MCP tools (7) |
+| Proposed | Live what-if and apply, federation, PIM, provider policy state, Cost Management import, alert delivery, point-in-time recovery, sign-in with PKCE, a hosted model provider |
 
 ## Structure and technologies
 
-Five Rust crates follow the dependency direction API and worker → infrastructure → application → domain, checked by [check-boundaries.ps1](../scripts/check-boundaries.ps1). Axum serves HTTP, Tokio runs tasks, SQLx accesses PostgreSQL 17, and Bicep describes Azure. [Architecture](architecture.md)
+Seven Rust crates follow the dependency direction API and worker → infrastructure → application → domain. `platform-http` is a small client for local services, and `platform-mcp` may use only it and the domain. Both rules are checked by [check-boundaries.ps1](../scripts/check-boundaries.ps1). Axum serves HTTP, Tokio runs tasks, SQLx accesses PostgreSQL 17, Bicep describes Azure, and React with TypeScript forms the portal. [Architecture](architecture.md)
 
 | Concern | Start reading at |
 | --- | --- |
@@ -31,6 +30,10 @@ Five Rust crates follow the dependency direction API and worker → infrastructu
 | Traces | `TraceParent::parse`, `Origin::attempt_span` in [trace.rs](../crates/platform-infrastructure/src/telemetry/trace.rs) |
 | Metrics | `Metrics`, `RequestGuard` in [metrics.rs](../crates/platform-infrastructure/src/telemetry/metrics.rs) and `Postgres::settle` in [execution.rs](../crates/platform-infrastructure/src/postgres/execution.rs) |
 | Durable state sampling | `sample_state` in [operations.rs](../crates/platform-infrastructure/src/postgres/operations.rs) |
+| Portal requests | `createClient` in [client.ts](../portal/src/api/client.ts), `ManifestEditor` in [ManifestEditor.tsx](../portal/src/features/manifest/ManifestEditor.tsx) |
+| Browser boundary | `allowed` in [browser.rs](../crates/platform-api/src/browser.rs), `Portal::serve` in [portal.rs](../crates/platform-api/src/portal.rs) |
+| Assistance | `Assistant::advise` in [assistance.rs](../crates/platform-application/src/assistance.rs), `validate` in [model.rs](../crates/platform-application/src/assistance/model.rs) |
+| MCP | `Tool::target` in [tools.rs](../crates/platform-mcp/src/tools.rs), `FabricServer::run` in [server.rs](../crates/platform-mcp/src/server.rs) |
 | Recovery | `verify_integrity` in [integrity.rs](../crates/platform-infrastructure/src/postgres/integrity.rs) and [recovery.mjs](../scripts/recovery.mjs) |
 
 ## Persistence
@@ -47,11 +50,14 @@ PostgreSQL holds everything. Migrations `0001`–`0004` cover catalog, events, e
 6. Dataset → import → allocation using events and plans → reports and budgets.
 7. Any of these → evidence → export and control report.
 8. Request → spans and counters after commits → collector → Tempo and Prometheus → rules, dashboards and alerts.
-9. Snapshot → dump and fingerprint → new database → comparison, integrity, replay → recovery report → evidence.
+9. Draft → editor hints → validation by the API → preview → confirmation → command with a fixed ID → event or a known refusal.
+10. Record → facts read with the caller's permissions → rules, or a validated model answer → labeled advice.
+11. MCP call → typed arguments → API route with the configured identity → redacted result and an audit line.
+12. Snapshot → dump and fingerprint → new database → comparison, integrity, replay → recovery report → evidence.
 
 ## Testing
 
-Domain and application tests need no services. The PostgreSQL suite runs real transactions, locks and upgrades. Five container demos cover Phases 2–6 and the smoke test covers failures. Prometheus rules have unit tests on synthetic series, and the recovery tool has refusal tests without Docker. The [CI script](../scripts/ci.sh) runs the checks in GitHub Actions and Azure Pipelines. For Phase 5, 27 deliberate source mutations were applied one at a time to check that the tests notice them. The result is recorded with the phase's verification notes and the mutation script is not part of the repository. Phase 6 repeated this with 87 mutations of telemetry, rules and recovery. A failure counts only when the intended assertion reports it. Two mutations survived at first. One test looked only at the first failed sample of a blocked database. No test produced a span of a dependency, so exporting such spans went unnoticed although a broader mutation of the same filter was detected. Both gaps now have tests that detect them. Another mutation reverts a fix from the final review, where integrity verification counted cost records outside the import lock.
+Domain and application tests need no services. The PostgreSQL suite runs real transactions, locks and upgrades. Five container demos cover Phases 2–6 and the smoke test covers failures. The Phase 7 drill runs native processes, the MCP server and a browser against a disposable database. Prometheus rules have unit tests on synthetic series, and the recovery tool has refusal tests without Docker. The [CI script](../scripts/ci.sh) runs the checks in GitHub Actions and Azure Pipelines. For Phase 5, 27 deliberate source mutations were applied one at a time to check that the tests notice them. The result is recorded with the phase's verification notes and the mutation script is not part of the repository. Phase 6 repeated this with 87 mutations of telemetry, rules and recovery. A failure counts only when the intended assertion reports it. Two mutations survived at first. One test looked only at the first failed sample of a blocked database. No test produced a span of a dependency, so exporting such spans went unnoticed although a broader mutation of the same filter was detected. Both gaps now have tests that detect them. Another mutation reverts a fix from the final review, where integrity verification counted cost records outside the import lock.
 
 ## Local development, deployment, backup and restore
 
@@ -59,11 +65,11 @@ Follow the [README](../README.md#start-locally) for local use. There is no hoste
 
 ## Design decisions
 
-The [ADRs](adr) record the decisions. ADRs 0015–0018 cover Phase 5 and 0019–0022 cover Phase 6. The most debatable ones are the purpose-built evaluator instead of a policy engine (0015), advisory locks instead of serializable transactions (0016), digests without a hash chain or signature (0017), and integer money with strict precision (0018).
+The [ADRs](adr) record the decisions. ADRs 0015–0018 cover Phase 5, 0019–0022 cover Phase 6 and 0023–0026 cover Phase 7. The most debatable ones are the purpose-built evaluator instead of a policy engine (0015), advisory locks instead of serializable transactions (0016), digests without a hash chain or signature (0017), and integer money with strict precision (0018).
 
 ## Known limitations
 
-Offline policy results and synthetic costs describe no real tenant. The identity registry and signing keys are local files. A database or host administrator is trusted. Approvals need three people for one change but do not prevent collusion. Reads are not audited. Cost allocation supports weights and no measured usage. Alerts notify nobody. Objectives are illustrative. Backups are logical, local and started by hand. There is no portal yet. [Security boundaries](security.md)
+Offline policy results and synthetic costs describe no real tenant. The identity registry and signing keys are local files. A database or host administrator is trusted. Approvals need three people for one change but do not prevent collusion. Reads are not audited. Cost allocation supports weights and no measured usage. Alerts notify nobody. Objectives are illustrative. Backups are logical, local and started by hand. The portal has no sign-in and takes a token from the user. No run against a real model has been recorded. [Security boundaries](security.md)
 
 ## Ownership
 
@@ -112,3 +118,37 @@ The requirements, scope limits, review and merge decisions belong to the reposit
 5. *How do you know that a restore worked?* Not from the exit status. Every table, sequence, constraint and trigger is compared with the snapshot, digests and relations are recomputed, and the projection is rebuilt twice. Twenty-four kinds of damage are tested to be detected. (`integrity_verification_accepts_history_and_detects_each_kind_of_damage`, ADR 0022)
 
 **Hands-on exercise.** Add the metric `fabric.execution.handler.rejections` with a label `failure` from `Failure::as_str`. Add it to [metrics.json](../infra/observability/metrics.json) and watch `counters_start_at_zero_and_match_the_reviewed_inventory` and the validator. Add a panel and an alert with a rule test and a runbook link. Then explain what happens in the demo if no handler ever rejects anything, and why the inventory check there needs a decision from you.
+
+## Phase 7 walkthrough
+
+**Problem.** The platform could be used only with `curl`, scripts and command lines. Teams had no self-service, reviewers had no view of evidence, and AI clients had no safe way to read anything.
+
+**How it works.** The portal is a static React application that `Portal::load` reads into memory and serves under `/portal`. `createClient` sends every request, adds a correlation ID, a trace parent and the token, enforces a deadline and checks the answer against `contracts.ts`. `same_origin_only` runs before authentication and refuses requests of other origins. `catalog::list`, `catalog::validate_manifest`, `session::describe` and `planning::list` are the added reads. `ManifestEditor` creates one command ID for each validated text and keeps it for a retry. `assistance::advise` collects `Facts` with the caller's permissions and passes them to `Assistant::advise`, which uses `rules::advise` unless a configured model gives an answer that `model::validate` accepts. `FabricServer::call_tool` looks up a `Tool`, builds a `Target` from validated arguments and calls the API.
+
+**Request flow of an update.** Text → `inspect` for hints → POST validation → `manifest::parse` → preview from the canonical manifest → confirmation → PUT with `X-Command-Id` and `X-Expected-Stream-Version` → `WorkloadCommands::execute` → event, receipt, projection and outbox in one transaction → worker → the portal polls the execution until it settles.
+
+**Design.** The portal and the MCP server are clients, so authorization stays in one place. The application layer gained ports for the catalog, plans and the text model, and stays free of HTTP and Tokio. The compiler and the boundary check keep the MCP server away from the database. Existing routes did not change, which is why the catalog has its own path.
+
+**Security.** See the [threat review](security.md#threat-review-of-phase-7). The main ideas are one origin without CORS, no credential that a browser attaches by itself, text instead of markup, records read only with the caller's rights, and no ability to act for models and MCP clients.
+
+**Testing.** Domain-like logic such as answer validation, redaction, slugs and tool arguments has unit tests with hostile input. Adapters are tested against scripted servers. The PostgreSQL suite covers paging and team isolation. Component tests cover every state of a screen, and browser tests cover the real stack. 94 mutations of these parts, 61 in Rust and 33 in TypeScript, were applied one at a time. One survived, because nothing checked that assistance stays out of the service level indicator. `assistance_is_measured_and_is_no_service_level_indicator` now detects it. The final review extended redaction to JSON, bracketed tokens, URL credentials and Azure connection strings. Of 11 further mutations of redaction, one survived until a test case for ordinary addresses was added. The mutation scripts are not part of the repository.
+
+**Failure modes.** If the database is down, the portal says so, keeps the draft and reports an unknown result for a write. If an answer is lost, the retry is replayed. If the model is slow or wrong, rules answer. If the API is down, MCP tools return `api_unavailable`. If portal and API come from different versions, the contract check reports it.
+
+**Limitations and improvements.** No sign-in, polling instead of events, English only, one tested browser and no manual test with assistive technology. Next steps would be the authorization code flow with PKCE, approvals in the portal for separate identities, server-sent events for execution state, contract types generated from one schema, and an evaluation of a real local model.
+
+## Phase 7 interview preparation
+
+**Without technical terms.** Teams now have a website where they describe what they need, see what the system understood and confirm it. They can watch what happens and why something stopped. A helper explains things in plain words, and it is always clear that the helper only gives advice. Other AI tools may look at the records, and they cannot touch anything.
+
+**To a developer.** The frontend is a typed client of an existing event-sourced API. It sends the version it saw and a command ID that survives retries, so concurrency and lost answers are solved by the backend's contracts and not by the interface. Every answer is checked at runtime. Assistance is a port with a deterministic default. MCP is a separate process with a fixed table of read routes.
+
+**To an architect.** New clients must not create new authority. The portal, the assistant and MCP all pass the same authorization, and each has less power than its user: the portal cannot run administrative commands, the assistant cannot write, and MCP cannot even name a write. Optional components fail into a labeled, working state. The trust boundary of the browser is explicit, including what is missing for production.
+
+1. *How do you stop a website from using the local API without a password?* Requests with a foreign `Origin` or `Sec-Fetch-Site` are refused, the content types force a preflight that gets no CORS header, and a public `Host` is refused against DNS rebinding. Processes on the host remain trusted, and the documentation says so. (`browser.rs`, ADR 0023)
+2. *What happens if the answer to a submission is lost?* The portal says that the result is unknown and offers a retry with the same command ID. The receipt makes the platform return the original event. The browser test drops a real answer and counts one event. (`a lost answer is retried without a second event`)
+3. *How do you handle prompt injection?* By making it harmless. The model sees one JSON document without identities, has no tools, and returns a small structure that is discarded as a whole if it contains anything else. An injected answer can at worst be misleading text that is labeled as advice. (`malformed_and_unsafe_answers_are_discarded_as_a_whole`, ADR 0025)
+4. *Why is MCP a separate process and not an endpoint of the API?* Standard streams open no port and need no second authorization flow, and a process without a database dependency cannot bypass the API. An HTTP endpoint would be better for a shared, remote service with OAuth. (ADR 0026)
+5. *Why no client-side schema that decides validity?* Two implementations of the same rules drift apart. The browser gives hints, the API validates with the same parser as a submission, and the command transaction decides ownership and version. (`never presents its own hints as the verdict of the platform`)
+
+**Hands-on exercise.** Add a read-only MCP tool `get_job` for `GET /v1/jobs/{id}`. Add the entry to `TOOLS` in the right place and watch `the_inventory_is_sorted_read_only_and_complete` and `the_document_lists_exactly_these_tools`. Update the document, add a case to `arguments_cannot_change_the_route`, and check in the drill that the other team's identity is refused. Then explain why a `requeue_job` tool would need more than another table entry.

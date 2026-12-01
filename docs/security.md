@@ -16,6 +16,13 @@ Compose explicitly chooses trusted-local mode and publishes the API on host loop
 | Telemetry | Off by default. OTLP only to loopback, private or single-label endpoints. Bounded queues and deadlines. Labels from constants and route templates. Spans without bodies, tokens, SQL, error text or names. Only `traceparent` is read, strictly. The collector and Prometheus each keep an allowlist. Ingestion and storage sit on internal networks and only Grafana is published, on loopback, with a generated password. | Components trust each other without authentication or encryption. A Grafana user sees all teams. A caller can choose a trace ID and can cause client-error counts. The Docker administrator controls everything. |
 | Backup and restore | Explicit source and target identity, checksums, snapshot fingerprints, restore only into a new marked database, integrity and replay verification. No password in arguments or output. Dumps are ignored by Git and the image build. | A dump holds every record in plaintext and needs database-level protection. Checksums are unsigned. The local role that owns the database also takes the backup. No off-host copy. |
 | Recovery evidence | Versioned report, validated for contradictions, sealed as `local_observed`, idempotent by report ID. | Entered by the operator who ran the exercise. |
+| Browser | The portal shares the API's origin and the API sends no CORS header. Requests with a foreign `Origin` or `Sec-Fetch-Site` are refused before authentication. Trusted-local mode also refuses public host names. The portal has a strict content security policy with trusted types and renders text only. | A process on the host can send any header and has the access of a local caller. An extension or a compromised browser controls the page. |
+| Access token in the portal | Typed by the user, kept in memory, sent to the own origin only, dropped on rejection, reload and request. No cookie, so no request carries it by itself. | Whoever controls the tab can read it. There is no sign-in, refresh or revocation. Production needs the authorization code flow with PKCE and TLS. |
+| Portal files | Read once from an operator-owned directory into a fixed map, with limits for number, size and type, without links. | A host administrator can replace the files before a start. |
+| Manifest editor | Hints in the browser are bounded to 4 KiB and resolve no alias. The API's parser decides. | A hint can be wrong in both directions. |
+| Assistance | Advisory text from rules or a validated model answer. Records are collected with the caller's permissions. No tools, no write access, bounded time, size and concurrency. | A valid answer can be wrong. Pattern redaction can miss a secret. A configured model server sees the documents described in [assistance](assistance.md#boundaries). |
+| MCP | Fixed read-only tools over standard streams, one identity, typed arguments, redacted results, rate and concurrency limits, one audit line for each call. | The client decides where results go. Recorded text can contain instructions for its model. A user who can start the server has its identity's read access. |
+| Dependencies | Locked Rust and npm dependencies, npm install scripts disabled, and an OSV check in CI that fails on every advisory without a reviewed and expiring exception. | A malicious release without an advisory is not detected. Container packages are reviewed separately. |
 | Credentials | Local passwords are generated out of band. The ignored `.env` file stays out of Git and the Docker context. | Local operators can inspect container environment variables. Use quiet Compose validation to avoid printing the connection URL. |
 | Logging | Correlation IDs are UUIDs. Application JSON logs use route templates and omit bodies, event payloads, raw paths and database error details. Manifest errors use fixed messages. The subscriber allows only platform tracing targets. | Caller-provided identifiers can be reused. Request logs provide troubleshooting context and require access controls in shared environments. |
 | Container and CI | API and worker run as non-root with dropped capabilities. Runtime and PostgreSQL image builds apply Debian package updates. CI uses read-only checkout access and disposable PostgreSQL. | Rebuilding a cached layer can reuse older packages. Base image packages and bundled binaries can still carry upstream advisories. The local HTTP surface relies on trusted access to the Docker host. |
@@ -27,6 +34,25 @@ Manifests accept only a workload name, owner and environment in the versioned en
 Phase 3 uses the existing container base images and runtime packages. The worker now receives a generated database credential through the same mechanism as the API. Execution logs contain job, attempt, worker and correlation identifiers plus fixed classifications. The failure demo installs database fixtures only in its isolated stack and removes the stack on exit. The Phase 1 image advisory review records upstream package findings and earlier remediation. [Container advisory review](container-security.md)
 
 The [container security review](container-security.md) records package advisory findings, update decisions, and scope.
+
+## Threat review of Phase 7
+
+| Threat | Result | Evidence |
+| --- | --- | --- |
+| A web page submits a manifest or reads the catalog | Refused by origin, fetch metadata or preflight | `other_web_pages_cannot_use_the_api`, browser tests with pages on the same host and on another name |
+| DNS rebinding | Refused by `Host` in trusted-local mode | `foreign_pages_and_rebound_names_are_refused`, drill step 3 |
+| Script injection through manifests, errors or advice | Rendered as text, and the policy blocks inline code | `hostile text is never interpreted`, the test fixture fails on every policy violation |
+| CSRF | No ambient credential in Entra mode, origin check in both modes | As above |
+| Access to another team's records through catalog, plans, assistance or MCP | Refused or filtered | `the_catalog_shows_authenticated_callers_only_their_teams`, `assistance_reveals_no_record_of_another_team`, `plans_are_listed_in_order_for_current_and_recorded_owners`, drill step 11 |
+| Permission shown in the portal but missing at the API | The API refuses, and the portal shows the refusal | `shows only what the identity can use` |
+| YAML expansion and oversized input | Bounded at the API and before parsing in the browser | `bounds_structure_and_rejects_yaml_indirection`, `stays fast on nested aliases` |
+| Prompt injection | Data stays data, unsafe answers are discarded, nothing can act | Assistance tests, drill steps 7 and 8 |
+| MCP argument or tool abuse | Unknown tools and arguments never reach the API | `arguments_cannot_change_the_route`, `invalid_arguments_never_reach_the_api` |
+| Secret leakage through logs | No token, password, body or answer in any log of the drill | Drill steps 8, 11 and 14 |
+| Path traversal through portal addresses | Not a file system lookup | `the_portal_is_served_from_a_fixed_set_with_a_strict_policy` |
+| Duplicate submission after a lost answer | Same command ID, replayed result | `a lost answer is retried without a second event` |
+
+Findings during implementation: the portal's dialog lost keyboard focus after closing and now returns it. An interrupted drill on Windows removed its container and left the folder with its tokens, and now waits for its processes first. The first version of the MCP SDK pulled in an unmaintained crate and was replaced. Neither reached a release. The review covers the code of this repository. It is no penetration test, and the platform is not presented as ready for production.
 
 ## Future Azure operations
 
