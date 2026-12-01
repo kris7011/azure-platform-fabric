@@ -15,6 +15,8 @@ resource workload 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
         'Microsoft.Resources/subscriptions/resourceGroups/read'
         'Microsoft.Resources/deployments/read'
         'Microsoft.Resources/deployments/write'
+        'Microsoft.Resources/deployments/validate/action'
+        'Microsoft.Resources/deployments/whatIf/action'
         'Microsoft.Resources/deployments/operations/read'
         'Microsoft.Resources/deployments/operationStatuses/read'
         'Microsoft.Storage/storageAccounts/read'

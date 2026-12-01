@@ -74,5 +74,14 @@ const assignment = parameters('governance-assignment-production');
 assert.deepEqual(assignment.allowedLocations, bundle.allowed_locations);
 assert.equal(assignment.enforcementMode, 'DoNotEnforce');
 assert.deepEqual(parameters('governance-budget-sandbox').thresholds, [50, 80, 100]);
+// Deployment, validation and what-if are separate operations, and none of them may become a wildcard,
+// a deletion, an access grant or data access.
+const [deployer] = read(output, 'workload-roles.json').resources.filter(({properties}) => properties.roleName.includes('workload deployer'));
+const [{actions, dataActions}] = deployer.properties.permissions;
+for (const operation of ['read', 'write', 'validate/action', 'whatIf/action', 'operations/read', 'operationStatuses/read']) {
+  assert.ok(actions.includes(`Microsoft.Resources/deployments/${operation}`), `the workload deployer lacks deployments/${operation}`);
+}
+assert.ok(actions.every((action) => !/\*|\/delete$|^Microsoft\.Authorization\/|listkeys/i.test(action)), 'the workload deployer is too broad');
+assert.deepEqual(dataActions, []);
 console.log(`Policy traceability: ${references.length} rules map to Azure definitions, 1 is local-only, 2 definitions are Azure-only.`);
 console.log(`Bicep ${bicepVersion}: ${templateFiles.length} templates linted and compiled, ${parameterFiles.length} parameter sets compiled and checked.`);
