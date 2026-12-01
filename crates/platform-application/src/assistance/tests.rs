@@ -218,6 +218,11 @@ fn malformed_and_unsafe_answers_are_discarded_as_a_whole() {
         answer("line\nbreak", "text"),
         answer("text", "hidden\u{202E}text"),
         answer("text", "zero\u{200B}width"),
+        answer("text", "mark\u{061C}direction"),
+        answer("text", "soft\u{00AD}hyphen"),
+        answer("text", "line\u{2028}break"),
+        answer("text", "tag\u{E0041}character"),
+        answer("text", "variation\u{FE0F}selector"),
         json!({"summary": "s", "points": vec![json!({"kind": "risk", "text": "t"}); 9], "suggested_manifest": null})
             .to_string(),
         " ".repeat(17 * 1024) + ANSWER,

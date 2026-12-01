@@ -10,8 +10,9 @@ npm run lint
 npm run typecheck
 npm test
 npm run build
-# The browser comes from the version that the lock file pins.
-npx playwright install --with-deps chromium
+# The browsers come from the version that the lock file pins. FABRIC_BROWSERS=chromium needs the least space.
+export FABRIC_BROWSERS="${FABRIC_BROWSERS:-chromium,firefox,webkit}"
+npx playwright install --with-deps ${FABRIC_BROWSERS//,/ }
 popd
 
 node scripts/phase7-demo.mjs

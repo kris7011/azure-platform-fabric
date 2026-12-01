@@ -6,6 +6,7 @@ import { DataTable, Facts, Id, Time } from '../../components/data';
 import { Pager, usePages } from '../../components/Pager';
 import { Empty, Loaded } from '../../components/states';
 import { AssistantPanel } from '../assistance/AssistantPanel';
+import { useExecution } from '../workload/useExecution';
 
 const outcomes: Record<Finding['outcome'], [Tone, string]> = {
   compliant: ['success', 'Compliant'],
@@ -19,6 +20,7 @@ export function GovernanceSection({ name }: { name: string }) {
   const api = useApi();
   const { capabilities } = useSession();
   const pages = usePages<number>();
+  const version = useExecution(name).data?.intent_version;
   const evaluations = useQuery({
     queryKey: ['evaluations', name, pages.cursor],
     queryFn: ({ signal }) => api.evaluations(name, pages.cursor, signal),
@@ -27,12 +29,23 @@ export function GovernanceSection({ name }: { name: string }) {
     <section>
       <h2>Policy evaluations</h2>
       <p>The evaluator reads compiled artifacts offline. A compliant result is no statement about resources in Azure.</p>
+      <p>
+        Each evaluation is a record of one moment. The platform checks age, policy and exceptions again when an approval is
+        issued and when it is used.
+      </p>
       {capabilities.governance ? null : <Empty>Policy governance is not enforced on this instance.</Empty>}
       <Loaded query={evaluations} label="Loading evaluations">
         {({ items, next_after }) => (
           <>
             {items.length === 0 ? <Empty>No plan of this workload has been evaluated.</Empty> : null}
-            {items.map(({ evaluation }) => <EvaluationCard key={evaluation.id} name={name} evaluation={evaluation} />)}
+            {items.map(({ evaluation }) => (
+              <EvaluationCard
+                key={evaluation.id}
+                name={name}
+                evaluation={evaluation}
+                superseded={version !== undefined && evaluation.stream_version < version}
+              />
+            ))}
             <Pager pages={pages} next={next_after} label="Evaluation" />
           </>
         )}
@@ -42,13 +55,14 @@ export function GovernanceSection({ name }: { name: string }) {
   );
 }
 
-function EvaluationCard({ name, evaluation }: { name: string; evaluation: Evaluation }) {
+function EvaluationCard({ name, evaluation, superseded }: { name: string; evaluation: Evaluation; superseded: boolean }) {
   return (
     <article className="card" aria-label={`Evaluation of version ${String(evaluation.stream_version)}`}>
       <h3>
         Version {evaluation.stream_version}{' '}
         {evaluation.decision === 'allowed' ? <Badge tone="success">Allowed</Badge> : <Badge tone="danger">Blocked</Badge>}{' '}
         <SourceBadge source={evaluation.provenance} />
+        {superseded ? <>{' '}<Badge tone="warning">Superseded by a newer version</Badge></> : null}
       </h3>
       <Facts
         items={[

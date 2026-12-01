@@ -2,7 +2,10 @@
 
 use platform_application::execution::ExecutionStore;
 
+use platform_domain::execution::Failure;
+
 use super::{
+    execution::{lease, retry},
     governance::{TEMPLATE, bundle, evaluate, governed, plan, shared_keys_allowed},
     identity::*,
     planning::{AZURE_TARGETS, PLANS, complete, create, json_post, request, submit, update},
@@ -135,6 +138,42 @@ async fn validation_and_assistance_record_nothing(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert!(body.to_string().contains("waits for dispatch"), "{body}");
     assert_eq!(counts().await.unwrap(), before);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+#[ignore = "requires DATABASE_URL for disposable PostgreSQL with CREATE DATABASE privileges"]
+async fn an_execution_is_explained_by_its_latest_failure(pool: PgPool) {
+    let router = local(&pool);
+    declare(&router, "ledger", "team-a", "development").await;
+    let database = Postgres::new(pool.clone());
+    assert_eq!(database.dispatch(1).await.unwrap(), 1);
+    // More attempts than one page holds, with a different failure at the end.
+    for generation in 1..=21 {
+        let failure = if generation == 21 {
+            Failure::LeaseExpired
+        } else {
+            Failure::TransientStorage
+        };
+        let claimed = database.claim(Uuid::new_v4(), lease()).await.unwrap();
+        let job = claimed.expect("the requeued job is due");
+        assert_eq!(job.lease.generation, generation);
+        assert!(
+            database
+                .settle(job.lease, Err(failure), retry())
+                .await
+                .unwrap()
+        );
+        assert!(database.requeue(job.lease.job_id).await.unwrap());
+    }
+    let explain = json_post(
+        "/v1/assistance",
+        json!({"task": "explain_execution", "workload": "ledger"}),
+    );
+    let (status, _, body) = send(&router, explain).await;
+    assert_eq!(status, StatusCode::OK);
+    let text = body.to_string();
+    assert!(text.contains("A worker lost its lease"), "{text}");
+    assert!(text.contains("Attempts used: 21 of 22"), "{text}");
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

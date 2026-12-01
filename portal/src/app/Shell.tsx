@@ -10,6 +10,8 @@ interface Entry {
   visible: (session: Access) => boolean;
 }
 
+const PRODUCT = 'Fabric developer portal';
+
 const entries: Entry[] = [
   { to: '/', label: 'Workloads', visible: ({ can }) => can('reader') },
   { to: '/operations', label: 'Operations', visible: ({ can }) => can('operator') },
@@ -29,13 +31,19 @@ export function Shell({ children, onLeave }: { children: ReactNode; onLeave: () 
   useEffect(() => {
     if (first.current) first.current = false;
     else main.current?.focus();
+    // Every page names itself in its heading. Text is enough, so no value can become markup.
+    const heading = main.current?.querySelector('h1')?.textContent;
+    document.title = heading ? `${heading} – ${PRODUCT}` : PRODUCT;
+    return () => {
+      document.title = PRODUCT;
+    };
   }, [pathname]);
 
   return (
     <div className="shell">
       <a className="skip" href="#main">Skip to content</a>
       <header className="banner">
-        <span className="brand">Fabric developer portal</span>
+        <span className="brand">{PRODUCT}</span>
         <Readiness />
         <span className="identity">
           {session.authenticated ? (

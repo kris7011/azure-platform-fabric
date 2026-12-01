@@ -10,6 +10,7 @@ use platform_application::{
         AllocationPolicy, Budgets, Dataset, FinOpsFailure, MAX_DATASET_BYTES, allocate,
         evaluate_budgets, import,
     },
+    planning::PlanError,
     recovery::{MAX_REPORT_BYTES, RecoveryReport},
 };
 use platform_domain::{Slug, finops::BillingPeriod};
@@ -220,11 +221,7 @@ async fn export_evidence(scope: &str, through: Option<i64>) -> Result<String, Bo
     let database = connect().await?;
     let start = Instant::now();
     let result = database.export_evidence(workload.as_ref(), through).await;
-    let outcome = if result.is_ok() {
-        OperationOutcome::Succeeded
-    } else {
-        OperationOutcome::Failed
-    };
+    let outcome = export_outcome(&result);
     database
         .record_operation(Operation::EvidenceExport, &[outcome], start)
         .await;
@@ -234,6 +231,24 @@ async fn export_evidence(scope: &str, through: Option<i64>) -> Result<String, Bo
         through,
         &entries,
     )?)
+}
+
+/// Only a failure raises an alert, so a refused argument must not look like one.
+fn export_outcome<T>(result: &Result<T, PlanError>) -> OperationOutcome {
+    match result {
+        Ok(_) => OperationOutcome::Succeeded,
+        Err(PlanError::InvalidRequest) => OperationOutcome::Rejected,
+        Err(_) => OperationOutcome::Failed,
+    }
+}
+
+/// A report that contradicts itself or an earlier one is refused. Everything else is a failure.
+fn recovery_outcome<T>(result: &Result<T, PlanError>) -> OperationOutcome {
+    match result {
+        Ok(_) => OperationOutcome::Succeeded,
+        Err(PlanError::InvalidRequest | PlanError::EvidenceIntegrity) => OperationOutcome::Rejected,
+        Err(_) => OperationOutcome::Failed,
+    }
 }
 
 /// Prints the report even when verification fails, and then fails the command.
@@ -262,25 +277,49 @@ async fn record_recovery(path: &str) -> Result<String, Box<dyn Error>> {
     let bytes = read(path, MAX_REPORT_BYTES)?;
     let database = connect().await?;
     let start = Instant::now();
-    let result: Result<_, Box<dyn Error>> = match RecoveryReport::parse(&bytes) {
-        Ok(report) => database
-            .record_recovery(&report, Uuid::new_v4())
-            .await
-            .map_err(Into::into),
-        Err(error) => Err(error.into()),
-    };
-    let outcome = if result.is_ok() {
-        OperationOutcome::Succeeded
-    } else {
-        OperationOutcome::Rejected
+    let report = RecoveryReport::parse(&bytes);
+    let result = match &report {
+        Ok(report) => database.record_recovery(report, Uuid::new_v4()).await,
+        Err(_) => Err(PlanError::InvalidRequest),
     };
     database
-        .record_operation(Operation::RecoveryRecord, &[outcome], start)
+        .record_operation(
+            Operation::RecoveryRecord,
+            &[recovery_outcome(&result)],
+            start,
+        )
         .await;
+    // A refused report is explained by its own error.
+    report?;
     let evidence = result?;
     Ok(json!({
         "evidence_id": evidence.evidence_id, "kind": evidence.kind,
         "source_class": evidence.source_class, "content_digest": evidence.content_digest,
     })
     .to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failed<T>() -> Result<T, PlanError> {
+        Err(PlanError::storage(std::io::Error::other("unavailable")))
+    }
+
+    #[test]
+    fn storage_failures_are_never_counted_as_refusals() {
+        use OperationOutcome::{Failed, Rejected, Succeeded};
+        assert_eq!(recovery_outcome(&Ok(())), Succeeded);
+        assert_eq!(recovery_outcome(&failed::<()>()), Failed);
+        assert_eq!(export_outcome(&Ok(())), Succeeded);
+        assert_eq!(export_outcome(&failed::<()>()), Failed);
+        let refused = || Err::<(), _>(PlanError::InvalidRequest);
+        assert_eq!(recovery_outcome(&refused()), Rejected);
+        assert_eq!(export_outcome(&refused()), Rejected);
+        // A report that contradicts recorded evidence is refused. A damaged registry is a failure.
+        let integrity = || Err::<(), _>(PlanError::EvidenceIntegrity);
+        assert_eq!(recovery_outcome(&integrity()), Rejected);
+        assert_eq!(export_outcome(&integrity()), Failed);
+    }
 }

@@ -21,10 +21,12 @@ use crate::telemetry::{
 pub(super) fn storage(error: sqlx::Error) -> ExecutionError {
     let transient = match &error {
         sqlx::Error::Database(error) => error.code().is_some_and(|code| {
+            // Classes 08 and 53 are lost connections and exhausted resources.
             code.starts_with("08")
+                || code.starts_with("53")
                 || matches!(
                     code.as_ref(),
-                    "40001" | "40P01" | "55P03" | "57014" | "57P01" | "57P02" | "57P03" | "53300"
+                    "40001" | "40P01" | "55P03" | "57014" | "57P01" | "57P02" | "57P03"
                 )
         }),
         sqlx::Error::Io(_) | sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => true,
@@ -441,5 +443,74 @@ impl ExecutionStore for Postgres {
              WHERE job_id = $1 AND state = 'dead_lettered' AND NOT EXISTS (SELECT 1 FROM execution_receipts WHERE job_id = $1)",
         ).bind(job_id).bind(state.as_str()).execute(&self.pool).await.map_err(storage)?;
         Ok(changed.rows_affected() == 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{borrow::Cow, error::Error, fmt};
+
+    use sqlx::error::{DatabaseError, ErrorKind};
+
+    use super::*;
+
+    #[derive(Debug)]
+    struct Reported(&'static str);
+
+    impl fmt::Display for Reported {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str(self.0)
+        }
+    }
+
+    impl Error for Reported {}
+
+    impl DatabaseError for Reported {
+        fn message(&self) -> &str {
+            self.0
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed(self.0))
+        }
+
+        fn as_error(&self) -> &(dyn Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> ErrorKind {
+            ErrorKind::Other
+        }
+    }
+
+    #[test]
+    fn only_conditions_that_can_pass_are_transient() {
+        let class = |code| storage(sqlx::Error::Database(Box::new(Reported(code)))).failure();
+        for code in [
+            "08006", "40001", "40P01", "55P03", "57014", "57P01", "57P03", "53300",
+            // A full disk and a lack of memory pass without any change to the job.
+            "53100", "53200", "53400",
+        ] {
+            assert_eq!(class(code), Failure::TransientStorage, "{code}");
+        }
+        for code in ["23505", "23514", "22P02", "42P01", "42501", "XX001"] {
+            assert_eq!(class(code), Failure::PermanentHandler, "{code}");
+        }
+        assert_eq!(
+            storage(sqlx::Error::PoolTimedOut).failure(),
+            Failure::TransientStorage
+        );
+        assert_eq!(
+            storage(sqlx::Error::RowNotFound).failure(),
+            Failure::PermanentHandler
+        );
     }
 }

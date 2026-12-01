@@ -228,7 +228,7 @@ fn findings(evaluation: &Evaluation) -> Advice {
         if blocked {
             "Correct the template and create a new plan. An exception needs a requester and an independent reviewer."
         } else {
-            "An approver can use this evaluation until it expires or the policy changes."
+            "An approver can use this evaluation only while the plan is current, the evaluation is recent and the policy is unchanged."
         },
     ));
     points.push(point(

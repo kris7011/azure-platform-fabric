@@ -521,6 +521,10 @@ async fn cost_reports_are_paged_and_never_cross_team_boundaries(pool: PgPool) {
     let costs = |scope: &str| format!("/v1/{scope}/costs?billing_period={period}");
 
     let ledger = costs("workloads/phase5-ledger");
+    // The largest cursor is valid input and has no page behind it.
+    let last = format!("{ledger}&after={}", i64::MAX);
+    let beyond = request(&app, LEDGER_COSTS, get(&last), ok).await;
+    assert_eq!(beyond, json!({"items": [], "next_after": null}));
     let page = request(&app, LEDGER_COSTS, get(&ledger), ok).await;
     let items = page["items"].as_array().unwrap();
     let amounts = items

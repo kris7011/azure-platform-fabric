@@ -468,7 +468,12 @@ async fn costs(
         })
         .await
         .map_err(|_| id.error(ErrorKind::Internal))?;
-    let rows = rows.into_iter().zip(after + 1..).collect();
+    // A cursor is a position. The largest one has no position behind it.
+    let rows = rows
+        .into_iter()
+        .zip(1..)
+        .map(|(row, index)| (row, after.saturating_add(index)))
+        .collect();
     Ok(render(
         rows,
         size,

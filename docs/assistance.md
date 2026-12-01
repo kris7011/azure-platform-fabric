@@ -59,13 +59,13 @@ The adapter follows the Chat Completions format that local servers such as Ollam
 | --- | --- |
 | Access to foreign records | The API collects records through the same checks as their own routes. A draft that names a workload of another team gets the answer of a name that does not exist. |
 | Prompt injection in records | Instructions and data are separate messages, and data is one JSON document. The provider has no tools. Even an answer that follows an injected instruction can only be text. |
-| Unsafe output | Strict structure, length limits, no unknown field, no link, markup, backtick, control, zero-width or direction-changing character. One violation discards the answer. The portal renders text only. |
+| Unsafe output | Strict structure, length limits, no unknown field, no link, markup, backtick, control, invisible or direction-changing character. One violation discards the answer. The portal renders text only. |
 | Harmful suggestion | Typed fields that pass the domain rules, for the same workload name, behind the user's own submission |
 | Secrets in a draft | Values that look like credentials are replaced before the provider and in its answer. The rules never repeat unvalidated text. Principals, workers, tenants, subscriptions, scopes and parameters are not part of any document. |
 | Slow or broken provider | One deadline for the whole exchange, at most 64 KiB, two requests at a time, no retry, no redirect. A client that disconnects ends the request. |
 | Logs and telemetry | Task name, whether a model was used, whether it was degraded, and the duration. No content. |
 
-Redaction recognizes patterns and proves nothing. Keep secrets out of manifests. [Decision](adr/0025-advisory-assistance.md)
+Redaction recognizes key names, token formats, long opaque values and passwords in URLs. A password that is neither named nor formatted, or that contains a space, passes. Redaction recognizes patterns and proves nothing. Keep secrets out of manifests. [Decision](adr/0025-advisory-assistance.md)
 
 ## Code
 
