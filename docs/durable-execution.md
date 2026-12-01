@@ -20,7 +20,7 @@ The local handler builds a typed owner and environment result. The database link
 
 | Classification | Behavior |
 | --- | --- |
-| `transient_storage` | Retry selected connectivity, serialization, lock, cancellation or database availability failures when a budget remains. |
+| `transient_storage` | Retry selected connectivity, serialization, lock, cancellation, resource exhaustion or database availability failures when a budget remains. |
 | `lease_expired` | Retry an abandoned claim when a budget remains. |
 | `unsupported_handler` | Dead letter immediately for an unknown handler type or schema. |
 | `invalid_intent` | Dead letter immediately for unsupported or invalid stored intent. |
@@ -43,7 +43,7 @@ Set the worker's validated `DATABASE_URL` before starting it natively. It shares
 | `WORKER_CONCURRENCY` | `2` | `1–16` tasks per process |
 | `WORKER_SHUTDOWN_SECS` | `8` | `1–60` seconds |
 
-For multiple workers, use `docker compose --profile worker up --build --wait --scale worker=2`. Workers share the same database clock and compete for eligible rows. A small connection pool may constrain throughput. On shutdown the worker stops its polling loop, drains in-flight tasks within its configured deadline and aborts unfinished tasks at the deadline. The database lease then recovers them. Configure a stop grace period longer than the worker shutdown timeout. The supplied Compose file allows 65 seconds.
+For multiple workers, use `docker compose --profile worker up --build --wait --scale worker=2`. Workers share the same database clock and compete for eligible rows. A small connection pool may constrain throughput. On shutdown the worker stops its polling loop, drains in-flight tasks within its configured deadline and aborts unfinished tasks at the deadline. The database lease then recovers them. A claim whose commit is interrupted by the shutdown is recovered the same way and consumes an attempt. Configure a stop grace period longer than the worker shutdown timeout. The supplied Compose file allows 65 seconds.
 
 ## HTTP contract
 

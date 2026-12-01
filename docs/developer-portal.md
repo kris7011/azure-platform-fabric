@@ -50,7 +50,7 @@ Approvals, exception decisions, requeue and reconciliation have no page. Approva
 
 1. The editor marks syntax and field problems while you write. These hints help and decide nothing.
 2. *Validate with the platform* sends the draft to the API, which applies the rules of a submission and records nothing.
-3. The preview compares the recorded manifest with what the API understood.
+3. The preview compares the recorded manifest with what the API understood. It belongs to the validated text, so an edit removes it and a late answer for earlier text is ignored.
 4. *Submit* opens a confirmation. Only then does the portal send the command, with a command ID and, for an update, the version that you saw.
 5. A stale version is refused. The draft stays until you load the current version.
 6. If no usable answer arrives, the result is unknown. A retry of the same text sends the same command ID, so the platform records it at most once. Changed text gets a new ID.
@@ -72,7 +72,7 @@ Approvals, exception decisions, requeue and reconciliation have no page. Approva
 | [api/](../portal/src/api) | Contracts that are checked at runtime, one client for all requests, one function for each operation |
 | [app/](../portal/src/app) | Connection, access token, session, navigation and routes |
 | [features/](../portal/src/features) | One folder for each area. Features use `api` and `components` and share screens where one area appears inside another. |
-| [components/](../portal/src/components) | Tables, states, paging, badges and the confirmation dialog |
+| [components/](../portal/src/components) | Tables, states, paging, badges, the confirmation dialog and the boundary that contains the failure of one page |
 
 Server state lives in TanStack Query, and everything else is local component state. Zod rejects an answer that does not match the contract, so a changed API becomes a visible error. The `yaml` package provides editor hints without resolving aliases. React Router handles addresses. There is no component library, no state library and no code editor, because a manifest has at most 4 KiB.
 
@@ -105,8 +105,8 @@ npm test --prefix portal
 node scripts/phase7-demo.mjs
 ```
 
-The component tests replace the network and cover every state of a screen. The [drill](../scripts/phase7-demo.mjs) starts its own PostgreSQL container, two API instances, two workers and the MCP server as native processes on free loopback ports, and runs the browser tests against them. They include concurrent editors, a lost answer, a database outage, foreign pages, axe checks in both color schemes, keyboard use and phone width. The drill removes its container, data volume and temporary files after success, failure and interruption. [Compose check](../scripts/portal-compose-check.mjs) · [Runbook](runbooks/developer-portal.md)
+The component tests replace the network and cover every state of a screen. The [drill](../scripts/phase7-demo.mjs) starts its own PostgreSQL container, two API instances, two workers and the MCP server as native processes on free loopback ports, and runs the browser tests against them. They include concurrent editors, a lost answer, a database outage, foreign pages, axe checks in both color schemes, keyboard use and phone width. Chromium runs all of them and is the local default. `FABRIC_BROWSERS=chromium,firefox,webkit` adds the workflow tests in the other engines, as hosted CI does. The drill removes its container, data volume and temporary files after success, failure and interruption. [Compose check](../scripts/portal-compose-check.mjs) · [Runbook](runbooks/developer-portal.md)
 
 ## Limitations
 
-The portal has no sign-in. An Entra deployment needs the authorization code flow with PKCE in front of it, TLS and a token that expires soon. The token is readable by anything that controls the browser. Pages refresh by polling. Automated accessibility checks find a part of all problems and replace no test with assistive technology. Chromium is the only tested browser. Runbook links point to the main branch on GitHub.
+The portal has no sign-in. An Entra deployment needs the authorization code flow with PKCE in front of it, TLS and a token that expires soon. The token is readable by anything that controls the browser. Pages refresh by polling. Automated accessibility checks find a part of all problems and replace no test with assistive technology. Keyboard order, color schemes, axe checks, viewports and the outage are tested in Chromium only. Firefox and WebKit run on Linux in hosted CI, which says nothing about Safari on Apple devices. An expired token ends the session, and a draft in the editor is lost with it. Runbook links point to the main branch on GitHub.

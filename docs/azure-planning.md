@@ -36,7 +36,7 @@ The client recomputes artifact digests from the bytes it inspected. For validati
 
 ## HTTP reference
 
-Routes stay under `/v1/workloads/{name}/azure-plans`. Requests use JSON and the existing 4 KiB limit. Point reads take one artifact ID (64 lowercase hex characters) or one approval ID (non-nil hyphenated UUID). The API exposes no collection listing. Workload event and job discovery retain their existing cursor pagination and 50-entry cap.
+Routes stay under `/v1/workloads/{name}/azure-plans`. Requests use JSON and the existing 4 KiB limit. Point reads take one artifact ID (64 lowercase hex characters) or one approval ID (non-nil hyphenated UUID). Phase 7 added one collection, `GET` on the base path, which lists the plans of the caller's teams in creation order with the same 50-entry cap. [Plan list](developer-portal.md#api-additions)
 
 | Method and suffix | Permission | Successful result |
 | --- | --- | --- |

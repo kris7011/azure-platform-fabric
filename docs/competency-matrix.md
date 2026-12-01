@@ -1,6 +1,6 @@
 # Competency-to-evidence matrix
 
-Implemented evidence links to source or test definitions. Planned evidence describes artifacts to produce in its roadmap phase. The matrix does not substitute for CI run records, cloud operation records, or an audit.
+Implemented evidence links to source or test definitions. Planned evidence describes artifacts to produce in its roadmap phase. The matrix does not substitute for CI run records, cloud operation records, or an audit. Where a row says locally verified, the hosted CI runs in the [README](../README.md#verification) executed the same checks.
 
 | Competency | Status | Evidence |
 | --- | --- | --- |
@@ -9,7 +9,7 @@ Implemented evidence links to source or test definitions. Planned evidence descr
 | Automated verification | Implemented | [Domain tests](../crates/platform-domain/src/intent.rs), [configuration tests](../crates/platform-infrastructure/src/config.rs), [HTTP tests](../crates/platform-api/tests/http.rs), [PostgreSQL integration suite](../crates/platform-api/tests/postgres.rs) |
 | Local reliability | Implemented | [Bounded readiness and HTTP behavior](../crates/platform-api/src/lib.rs), [shutdown sequence](../crates/platform-api/src/main.rs), [concurrent conflict test](../crates/platform-api/tests/postgres.rs), [Compose smoke test](../scripts/smoke.mjs) |
 | Logging and correlation | Implemented | [Correlation middleware](../crates/platform-api/src/correlation.rs), [JSON tracing setup](../crates/platform-infrastructure/src/runtime.rs) |
-| GitHub Actions and Azure DevOps | Build definitions implemented | [GitHub workflow](../.github/workflows/ci.yml), [Azure pipeline](../azure-pipelines.yml), [shared CI checks](../scripts/ci.sh), [hosted Phase 1 run](https://github.com/kris7011/azure-platform-fabric/actions/runs/46147122032) |
+| GitHub Actions and Azure DevOps | Build definitions implemented | [GitHub workflow](../.github/workflows/ci.yml), [Azure pipeline](../azure-pipelines.yml), [shared CI checks](../scripts/ci.sh), [hosted main run of Phase 7](https://github.com/kris7011/azure-platform-fabric/actions/runs/46613292286). Azure Pipelines has not been executed. |
 | Docker | Implemented | [Multi-stage images](../Dockerfile), [Compose stack](../compose.yaml) |
 | Declarative YAML and input security | Phase 2 implemented | [Bounded parser and validation tests](../crates/platform-api/src/manifest.rs), [manifest fixtures](../examples/workloads/), [Compose demo](../scripts/phase2-demo.mjs) |
 | CQRS and domain events | Phase 2 implemented | [Command handler and event-store port](../crates/platform-application/src/commands.rs), [query handler and projection port](../crates/platform-application/src/queries.rs), [aggregate and event schema](../crates/platform-domain/src/intent.rs) |
@@ -44,7 +44,9 @@ Implemented evidence links to source or test definitions. Planned evidence descr
 | React and TypeScript | Phase 7 locally verified | [Portal](../portal/src), [runtime-checked contracts](../portal/src/api/contracts.ts), [single API client](../portal/src/api/client.ts), [component tests](../portal/src/app/App.test.tsx) |
 | Idempotent and concurrent user workflows | Phase 7 locally verified | [Manifest editor](../portal/src/features/manifest/ManifestEditor.tsx), [its tests](../portal/src/features/manifest/ManifestEditor.test.tsx), [lost answer and concurrent editors in a browser](../portal/e2e/local.spec.ts) |
 | Web security | Phase 7 locally verified | [Origin and host check](../crates/platform-api/src/browser.rs), [static files and policy](../crates/platform-api/src/portal.rs), [tests](../crates/platform-api/tests/portal.rs), [threat review](security.md#threat-review-of-phase-7) |
-| Accessibility and responsive layout | Phase 7 automated checks | [axe, keyboard and viewport tests](../portal/e2e/accessibility.spec.ts) |
+| Accessibility and responsive layout | Phase 7 automated checks | [axe, keyboard and viewport tests](../portal/e2e/accessibility.spec.ts) in Chromium |
+| Browser compatibility | Automated workflow checks in Chromium, Firefox and WebKit | [Browser projects](../portal/playwright.config.ts), [workflow tests](../portal/e2e/local.spec.ts) |
 | Bounded AI assistance | Phase 7 locally verified with scripted providers | [Facts and port](../crates/platform-application/src/assistance.rs), [answer validation](../crates/platform-application/src/assistance/model.rs), [adversarial tests](../crates/platform-application/src/assistance/tests.rs), [adapter contract tests](../crates/platform-infrastructure/tests/assistance.rs) |
 | Model Context Protocol | Phase 7 locally verified | [Tool inventory](mcp.md#tools), [server](../crates/platform-mcp/src/server.rs), [protocol tests](../crates/platform-mcp/tests/protocol.rs), [drill steps 9–11](../scripts/phase7-demo.mjs) |
+| Engineering review | Findings reproduced, fixed and recorded | [Engineering review](engineering-review.md) |
 | Supply chain checks | Phase 7 implemented | [OSV check of both lock files](../scripts/audit-dependencies.mjs), [portal CI script](../scripts/portal-ci.sh) |

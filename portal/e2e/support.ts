@@ -32,15 +32,22 @@ export const name = (prefix: string) => `${prefix}-${randomUUID().slice(0, 8)}`;
 export const yaml = (workload: string, owner = 'browser-team', environment = 'development') =>
   `apiVersion: platform.fabric/v1\nkind: Workload\nmetadata:\n  name: ${workload}\n  owner: ${owner}\nspec:\n  environment: ${environment}\n`;
 
+/**
+ * WebKit applies the policy of the page to the style of its own select control and reports a violation that
+ * no page can avoid (https://bugs.webkit.org/show_bug.cgi?id=327212). The other engines see a real one.
+ */
+const engineProblem = "Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive of the Content Security Policy.";
+
 /** Fails a test on script errors and on every violation of the content security policy. */
 export const test = base.extend<{ clean: undefined; expectedProblem: RegExp | undefined }>({
   expectedProblem: [undefined, { option: true }],
   clean: [
-    async ({ page, expectedProblem }, use) => {
+    async ({ page, browserName, expectedProblem }, use) => {
       const problems: string[] = [];
       page.on('pageerror', (error) => problems.push(error.message));
       page.on('console', (message) => {
         const text = message.text();
+        if (browserName === 'webkit' && text === engineProblem) return;
         // The browser reports refused requests itself. The tests check what the page says about them.
         if (message.type() === 'error' && !text.startsWith('Failed to load resource')) problems.push(text);
       });

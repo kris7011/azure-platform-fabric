@@ -57,11 +57,23 @@ PostgreSQL holds everything. Migrations `0001`–`0004` cover catalog, events, e
 
 ## Testing
 
-Domain and application tests need no services. The PostgreSQL suite runs real transactions, locks and upgrades. Five container demos cover Phases 2–6 and the smoke test covers failures. The Phase 7 drill runs native processes, the MCP server and a browser against a disposable database. Prometheus rules have unit tests on synthetic series, and the recovery tool has refusal tests without Docker. The [CI script](../scripts/ci.sh) runs the checks in GitHub Actions and Azure Pipelines. For Phase 5, 27 deliberate source mutations were applied one at a time to check that the tests notice them. The result is recorded with the phase's verification notes and the mutation script is not part of the repository. Phase 6 repeated this with 87 mutations of telemetry, rules and recovery. A failure counts only when the intended assertion reports it. Two mutations survived at first. One test looked only at the first failed sample of a blocked database. No test produced a span of a dependency, so exporting such spans went unnoticed although a broader mutation of the same filter was detected. Both gaps now have tests that detect them. Another mutation reverts a fix from the final review, where integrity verification counted cost records outside the import lock.
+Domain and application tests need no services. The PostgreSQL suite runs real transactions, locks and upgrades. Five container demos cover Phases 2–6 and the smoke test covers failures. The Phase 7 drill runs native processes, the MCP server and a browser against a disposable database. Prometheus rules have unit tests on synthetic series, and the recovery tool has refusal tests without Docker. The [CI script](../scripts/ci.sh) runs the checks in GitHub Actions. Azure Pipelines defines the same jobs and has not been executed. For Phase 5, 27 deliberate source mutations were applied one at a time to check that the tests notice them. The result is recorded with the phase's verification notes and the mutation script is not part of the repository. Phase 6 repeated this with 87 mutations of telemetry, rules and recovery. A failure counts only when the intended assertion reports it. Two mutations survived at first. One test looked only at the first failed sample of a blocked database. No test produced a span of a dependency, so exporting such spans went unnoticed although a broader mutation of the same filter was detected. Both gaps now have tests that detect them. Another mutation reverts a fix from the final review, where integrity verification counted cost records outside the import lock.
 
 ## Local development, deployment, backup and restore
 
-Follow the [README](../README.md#start-locally) for local use. There is no hosted deployment. All state is in the PostgreSQL volume. [recovery.mjs](../scripts/recovery.mjs) takes a backup from one snapshot and restores it into a new database that it compares, verifies and replays. Keep policy bundle, targets, template and identity files with the backup, because evaluations and approvals depend on their digests. Everything after the backup is lost, including evidence. The [Phase 6 drill](recovery.md#observed-drill) restored a backup on a second server and measured it. [Runbook](runbooks/backup-and-restore.md)
+Follow the [README](../README.md#quick-start) for local use. There is no hosted deployment. All state is in the PostgreSQL volume. [recovery.mjs](../scripts/recovery.mjs) takes a backup from one snapshot and restores it into a new database that it compares, verifies and replays. Keep policy bundle, targets, template and identity files with the backup, because evaluations and approvals depend on their digests. Everything after the backup is lost, including evidence. The [Phase 6 drill](recovery.md#observed-drill) restored a backup on a second server and measured it. [Runbook](runbooks/backup-and-restore.md)
+
+## Final engineering review
+
+**Problem.** Passing checks show that code meets its tests. They do not show that the tests ask the right questions.
+
+**How it worked.** Every crate, migration, portal module, template and script was read against its documented contract. A suspicion became a finding only with a failing test, a failing check or a contradiction between document and code. Each fix is the smallest change that resolves it. [Findings and evidence](engineering-review.md)
+
+**What it found.** No defect let a caller bypass authorization, governance, fencing or idempotency. The most relevant ones were a preview that could belong to an earlier draft (`ManifestEditor`), connection strings whose passwords passed redaction (`password_length` in [redaction.rs](../crates/platform-application/src/assistance/redaction.rs)), and a deployment role without the operations for validation and what-if ([workload-roles.bicep](../infra/azure/workload-roles.bicep)).
+
+**Trade-offs.** Some observations stayed as they are because a fix would cost more than it returns. An unresolved element in a private endpoint's group list is reported as a violation and not as indeterminate. Correcting it needs a new evaluator and bundle version, which invalidates existing evaluations, and the rule only audits. A claim that a shutdown interrupts during its commit waits for its lease and loses one attempt. A longer shutdown protocol would save that attempt and add states to a loop that is easy to reason about today.
+
+**Explaining it.** A reset of a TanStack mutation detaches the component and does not cancel the request, so its `onSuccess` still runs. Comparing the answer with the current text is therefore part of correctness and no optimization. The same idea appears in the backend as fencing: an answer is accepted only by the state that asked for it.
 
 ## Design decisions
 
@@ -73,9 +85,9 @@ Offline policy results and synthetic costs describe no real tenant. The identity
 
 ## Ownership
 
-The requirements, scope limits, review and merge decisions belong to the repository owner. Implementation, tests and documentation were written with AI assistance, and the Git history credits it. Passing checks show that the code meets its tests. Being able to explain it is a separate step, and the exercise below is one way to practice.
+The requirements, scope limits, review and merge decisions belong to the repository owner. Implementation, tests, documentation and the final engineering review were done with AI assistance, and the Git history credits it. Passing checks show that the code meets its tests. Being able to explain it is a separate step, and the exercise below is one way to practice.
 
-## Phase 5 interview preparation
+## Phase 5 questions and answers
 
 **Without technical terms.** Before a change to the cloud can be approved, the platform checks the change against the company's rules. If a rule is broken, someone has to ask for a time-limited exception and a different person has to agree. The platform also shows what each team costs, to the last fraction, and keeps a record of who decided what.
 
@@ -103,7 +115,7 @@ The requirements, scope limits, review and merge decisions belong to the reposit
 
 **Improvements.** Alert delivery, an off-host encrypted backup on a schedule, WAL archiving, per-team telemetry access, and a separate database role for backups.
 
-## Phase 6 interview preparation
+## Phase 6 questions and answers
 
 **Without technical terms.** The platform now has instruments and a fire drill. The instruments show whether it works, how fast it is and how much failure is left before a promise is broken. The drill stops parts on purpose and rebuilds the data from a copy, and then checks every record of the copy.
 
@@ -135,9 +147,9 @@ The requirements, scope limits, review and merge decisions belong to the reposit
 
 **Failure modes.** If the database is down, the portal says so, keeps the draft and reports an unknown result for a write. If an answer is lost, the retry is replayed. If the model is slow or wrong, rules answer. If the API is down, MCP tools return `api_unavailable`. If portal and API come from different versions, the contract check reports it.
 
-**Limitations and improvements.** No sign-in, polling instead of events, English only, one tested browser and no manual test with assistive technology. Next steps would be the authorization code flow with PKCE, approvals in the portal for separate identities, server-sent events for execution state, contract types generated from one schema, and an evaluation of a real local model.
+**Limitations and improvements.** No sign-in, polling instead of events, English only, workflow tests alone in Firefox and WebKit, and no manual test with assistive technology. Next steps would be the authorization code flow with PKCE, approvals in the portal for separate identities, server-sent events for execution state, contract types generated from one schema, and an evaluation of a real local model.
 
-## Phase 7 interview preparation
+## Phase 7 questions and answers
 
 **Without technical terms.** Teams now have a website where they describe what they need, see what the system understood and confirm it. They can watch what happens and why something stopped. A helper explains things in plain words, and it is always clear that the helper only gives advice. Other AI tools may look at the records, and they cannot touch anything.
 

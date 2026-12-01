@@ -4,17 +4,17 @@ Phases 1–7 implement the local foundation, declarative intent, durable executi
 
 | Phase | Status | Outcome |
 | --- | --- | --- |
-| 1. Platform foundation | Implemented | Rust workspace, workload catalog, PostgreSQL, operational HTTP contract, Docker and build pipelines |
+| 1. Platform foundation | Implemented and hosted CI verified | Rust workspace, workload catalog, PostgreSQL, operational HTTP contract, Docker and build pipelines |
 | 2. Declarative intent | Implemented and hosted CI verified | Versioned YAML manifests, CQRS, event sourcing and replayable query models |
 | 3. Durable execution | Implemented and hosted CI verified | Transactional outbox, leased jobs, idempotent local desired state, retries, reconciliation and failure drills |
 | 4. Azure landing zones | Offline implementation, hosted CI verified | Bicep landing zones and private networking, Entra-format token validation, scoped roles and durable planning and approval |
 | 5. Governance and cost | Implemented and hosted CI verified | Azure Policy as code, local evaluation, exceptions, governed approvals, audit evidence, candidate ISO/IEC 27001 mapping and FinOps |
 | 6. Observability and operations | Implemented and hosted CI verified | OpenTelemetry, Prometheus, Tempo, Grafana, SLOs, alerts, backup and restore, and incident drills |
-| 7. Developer experience | Implemented, locally verified | React and TypeScript portal, documented AI-assisted workflows and scoped MCP tools |
+| 7. Developer experience | Implemented and hosted CI verified | React and TypeScript portal, documented AI-assisted workflows and scoped MCP tools |
 
 ## Phase 1 — Platform foundation
 
-Register and retrieve a workload with a validated name and owner. Use the Rust workspace and Docker Compose to verify the HTTP and database contracts, readiness behavior, duplicate handling, and locked builds. GitHub Actions and Azure DevOps define build and test jobs. Use the [competency matrix](docs/competency-matrix.md) to find the current implementation and tests.
+Register and retrieve a workload with a validated name and owner. Use the Rust workspace and Docker Compose to verify the HTTP and database contracts, readiness behavior, duplicate handling, and locked builds. GitHub Actions and Azure DevOps define build and test jobs. Use the [competency matrix](docs/competency-matrix.md) to find the current implementation and tests. The [first hosted run](https://github.com/kris7011/azure-platform-fabric/actions/runs/46147122032) passed for `bee1d4e`.
 
 ## Phase 2 — Declarative intent
 
@@ -52,4 +52,8 @@ Local exit criteria covered a fault drill with a trace, provisioned dashboards t
 
 Implemented a [React and TypeScript portal](docs/developer-portal.md) on the API's own origin for catalog, registration, manifest editing with server validation and preview, history, execution, dead letters, plans, governance, evidence and costs. [Assistance](docs/assistance.md) explains drafts, executions, plans and findings with deterministic rules, or with a model server on the host whose answers are validated and labeled. A [read-only MCP server](docs/mcp.md) offers twelve tools in front of the API and acts with one identity. Approved cloud execution stays behind the platform's existing approval boundary.
 
-The exit criteria were a local walkthrough from draft to recorded intent, accessible error handling, tested entitlement checks and a reviewable inventory of MCP tools. The [drill](scripts/phase7-demo.mjs) covers them with real processes, a real browser and synthetic identities. Local validation passed 159 database-free and 60 PostgreSQL tests, including all 153 earlier tests, 73 component tests and 30 browser tests. No sign-in, no hosted model, no run against a real model and no production deployment is part of this phase. Hosted CI results are in the pull request.
+The exit criteria were a local walkthrough from draft to recorded intent, accessible error handling, tested entitlement checks and a reviewable inventory of MCP tools. The [drill](scripts/phase7-demo.mjs) covers them with real processes, a real browser and synthetic identities. Local validation passed 159 database-free and 60 PostgreSQL tests, including all 153 earlier tests, 73 component tests and 30 browser tests. No sign-in, no hosted model, no run against a real model and no production deployment is part of this phase. Phase 7 merged in [PR #6](https://github.com/kris7011/azure-platform-fabric/pull/6). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46605948971) and [hosted main CI for `b96238f`](https://github.com/kris7011/azure-platform-fabric/actions/runs/46613292286) passed.
+
+## Final engineering review
+
+All seven phases are complete. A review of the whole repository against its own contracts followed. Code defects were reproduced by a failing test or check before their fix wherever one was possible. Its findings, the fixes, what was checked without a finding and what stays unverified are in the [engineering review](docs/engineering-review.md). No further phase is planned. Work that needs a real provider is listed in the [competency matrix](docs/competency-matrix.md) and needs separate authorization.
