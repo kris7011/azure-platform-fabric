@@ -45,3 +45,28 @@ jobs:
         run: node scripts/phase6-demo.mjs
         env:
           CARGO_BUILD_JOBS: '4'
+
+  portal:
+    name: Developer portal, assistance and MCP
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      - name: Install Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.15.0'
+          # Keyed by the lock file. npm ci verifies every cached package against its integrity hash.
+          cache: npm
+          cache-dependency-path: portal/package-lock.json
+      - name: Run validation
+        run: bash scripts/portal-ci.sh
+        env:
+          CARGO_BUILD_JOBS: '4'
+          CARGO_INCREMENTAL: '0'
+          CARGO_PROFILE_DEV_DEBUG: '0'

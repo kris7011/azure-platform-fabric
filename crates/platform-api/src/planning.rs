@@ -3,8 +3,8 @@ use std::{future::Future, sync::Arc, time::Instant};
 use axum::{
     Extension, Json, Router,
     extract::{
-        Path, State,
-        rejection::{JsonRejection, PathRejection},
+        Path, Query, State,
+        rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     http::{StatusCode, header},
     response::IntoResponse,
@@ -12,10 +12,13 @@ use axum::{
 };
 use platform_application::{
     access::{Actor, Permission, Principal},
-    planning::{ApprovalRequest, Caller, Check, PlanError, Planner, Planning, Targets},
+    execution::queries::PageSize,
+    planning::{ApprovalRequest, Caller, Check, PlanError, PlanReader, Planner, Planning, Targets},
 };
+use platform_domain::Slug;
 use platform_infrastructure::telemetry::{TRACE_TARGET, metrics::GovernanceOperation};
 use serde::Deserialize;
+use serde_json::json;
 use tracing::Instrument;
 use uuid::Uuid;
 
@@ -56,7 +59,8 @@ pub(super) fn caller(principal: &Principal, id: CorrelationId) -> Caller<'_> {
 
 pub(super) fn routes() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/v1/workloads/{name}/azure-plans", post(create))
+        .route("/v1/workloads/{name}/azure-plans", get(list).post(create))
+        .route("/v1/landing-zones", get(landing_zones))
         .route("/v1/workloads/{name}/azure-plans/{plan_id}", get(get_plan))
         .route(
             "/v1/workloads/{name}/azure-plans/{plan_id}/approvals",
@@ -156,7 +160,7 @@ pub(super) fn approval_id(value: &str, id: CorrelationId) -> Result<Uuid, ApiErr
         .ok_or_else(|| id.error(ErrorKind::InvalidAzureRequest))
 }
 
-pub(super) fn json<T>(
+pub(super) fn body<T>(
     body: Result<Json<T>, JsonRejection>,
     id: CorrelationId,
 ) -> Result<T, ApiError> {
@@ -186,7 +190,7 @@ async fn create(
     let (service, principal) = access(&state, &actor, Permission::Planner, id)?;
     let Path(name) = path.map_err(|_| id.error(ErrorKind::InvalidAzureRequest))?;
     let name = auth::workload_name(name, id)?;
-    let version = json(body, id)?.stream_version;
+    let version = self::body(body, id)?.stream_version;
     let plan = observed(
         &state,
         GovernanceOperation::PlanCreate,
@@ -195,6 +199,61 @@ async fn create(
     .await
     .map_err(|error| id.error(error.into()))?;
     Ok((NO_STORE, Json(plan)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageQuery {
+    after: Option<i64>,
+    limit: Option<u16>,
+}
+
+/// Lists the plans whose recorded owner is one of the caller's teams.
+async fn list(
+    State(state): State<Arc<AppState>>,
+    Extension(id): Extension<CorrelationId>,
+    Extension(actor): Extension<Actor>,
+    path: Result<Path<String>, PathRejection>,
+    query: Result<Query<PageQuery>, QueryRejection>,
+) -> Result<impl IntoResponse, ApiError> {
+    let (_, principal) = access(&state, &actor, Permission::Reader, id)?;
+    let Path(name) = path.map_err(|_| id.error(ErrorKind::InvalidAzureRequest))?;
+    let name = auth::workload_name(name, id)?;
+    auth::require_reader(&state, &actor, &name, id).await?;
+    let invalid = || id.error(ErrorKind::InvalidAzureRequest);
+    let Query(query) = query.map_err(|_| invalid())?;
+    let size = PageSize::new(query.limit.unwrap_or(20)).ok_or_else(invalid)?;
+    let after = query.after.unwrap_or(0);
+    if after < 0 {
+        return Err(invalid());
+    }
+    let teams: Vec<_> = principal.teams.iter().map(Slug::to_string).collect();
+    let mut plans = state
+        .database
+        .plans(&name, &teams, after, size)
+        .await
+        .map_err(|error| id.error(error.into()))?;
+    let more = plans.len() > size.limit();
+    plans.truncate(size.limit());
+    let next = more.then(|| after + plans.len() as i64);
+    Ok((NO_STORE, Json(json!({"items": plans, "next_after": next}))))
+}
+
+/// Configuration only. No value here was read from Azure.
+async fn landing_zones(
+    State(state): State<Arc<AppState>>,
+    Extension(id): Extension<CorrelationId>,
+    Extension(actor): Extension<Actor>,
+) -> Result<impl IntoResponse, ApiError> {
+    let (service, _) = access(&state, &actor, Permission::Planner, id)?;
+    let planner = service.planner();
+    Ok((
+        NO_STORE,
+        Json(json!({
+            "status": "configured", "deployed": false, "tenant_id": planner.tenant_id(),
+            "template_digest": planner.template_digest(), "zones": planner.landing_zones(),
+        })),
+    ))
 }
 
 async fn get_plan(
@@ -225,7 +284,7 @@ async fn approve(
     let Path((name, plan)) = path.map_err(|_| id.error(ErrorKind::InvalidAzureRequest))?;
     let name = auth::workload_name(name, id)?;
     plan_id(&plan, id)?;
-    let request = json(body, id)?;
+    let request = self::body(body, id)?;
     let approval = observed(
         &state,
         GovernanceOperation::ApprovalIssue,
@@ -266,7 +325,7 @@ async fn validate(
         path.map_err(|_| id.error(ErrorKind::InvalidAzureRequest))?;
     let name = auth::workload_name(name, id)?;
     plan_id(&plan, id)?;
-    let (approval, check) = (approval_id(&approval, id)?, json(body, id)?);
+    let (approval, check) = (approval_id(&approval, id)?, self::body(body, id)?);
     let result = observed(
         &state,
         GovernanceOperation::ApprovalValidate,

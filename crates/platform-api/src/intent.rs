@@ -34,7 +34,7 @@ struct ManifestResponse {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ManifestDocument {
+pub(super) struct ManifestDocument {
     api_version: &'static str,
     kind: &'static str,
     metadata: WorkloadResponse,
@@ -50,15 +50,19 @@ impl ManifestResponse {
     fn new(manifest: Manifest, stream_version: i64) -> Self {
         Self {
             stream_version,
-            manifest: ManifestDocument {
-                api_version: manifest::API_VERSION,
-                kind: manifest::KIND,
-                metadata: manifest.workload.into(),
-                spec: ManifestSpec {
-                    environment: manifest.environment.as_str(),
-                },
-            },
+            manifest: manifest_document(manifest),
         }
+    }
+}
+
+pub(super) fn manifest_document(manifest: Manifest) -> ManifestDocument {
+    ManifestDocument {
+        api_version: manifest::API_VERSION,
+        kind: manifest::KIND,
+        metadata: manifest.workload.into(),
+        spec: ManifestSpec {
+            environment: manifest.environment.as_str(),
+        },
     }
 }
 

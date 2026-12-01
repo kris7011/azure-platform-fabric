@@ -21,6 +21,9 @@ pub const LATENCY_THRESHOLD: Duration = Duration::from_millis(300);
 /// Eligible work is timely when its first attempt begins within this threshold, inclusive.
 pub const QUEUE_THRESHOLD: Duration = Duration::from_secs(5);
 
+/// Its duration can depend on an optional model, so it is no service level indicator.
+const ASSISTANCE_ROUTE: &str = "/v1/assistance";
+
 const SECONDS: [f64; 13] = [
     0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.3, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0,
 ];
@@ -453,7 +456,8 @@ impl Metrics {
         RequestGuard {
             metrics: self.clone(),
             route: route.to_owned(),
-            eligible: route.starts_with("/v1/"),
+            // Assistance is advisory and may wait for a model that is not part of the platform.
+            eligible: route.starts_with("/v1/") && route != ASSISTANCE_ROUTE,
             start: Instant::now(),
             finished: false,
         }

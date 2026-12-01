@@ -1,8 +1,8 @@
 use std::time::Instant;
 
 use platform_application::{
-    CatalogError, Claim, Command, CommandTransaction, EventPageRequest, EventRecord, EventStore,
-    Intent, ProjectedWorkload, WorkloadProjection,
+    CatalogEntry, CatalogError, CatalogQuery, CatalogReader, Claim, Command, CommandTransaction,
+    EventPageRequest, EventRecord, EventStore, Intent, ProjectedWorkload, WorkloadProjection,
 };
 use platform_domain::{Aggregate, Event, EventKind, Slug, Workload};
 use serde::Deserialize;
@@ -307,6 +307,71 @@ impl PostgresCommand {
     }
 }
 
+fn projected(
+    name: Slug,
+    owner: String,
+    environment: Option<String>,
+    stream_version: i64,
+) -> Result<ProjectedWorkload, CatalogError> {
+    Ok(ProjectedWorkload {
+        workload: Workload {
+            name,
+            owner: Slug::parse(owner).map_err(CatalogError::storage)?,
+        },
+        environment: environment
+            .map(|value| value.parse())
+            .transpose()
+            .map_err(CatalogError::storage)?,
+        stream_version,
+    })
+}
+
+#[derive(FromRow)]
+struct CatalogRow {
+    name: String,
+    owner: String,
+    environment: Option<String>,
+    stream_version: i64,
+    state: String,
+    desired_version: Option<i64>,
+}
+
+impl CatalogReader for Postgres {
+    async fn catalog(&self, query: CatalogQuery<'_>) -> Result<Vec<CatalogEntry>, CatalogError> {
+        let rows = sqlx::query_as::<_, CatalogRow>(
+            "SELECT w.name, w.owner, w.environment, w.stream_version,
+                 COALESCE(j.state, CASE WHEN o.message_id IS NULL THEN 'no_execution' ELSE 'accepted' END) AS state,
+                 d.stream_version AS desired_version
+             FROM workload_projection w
+             LEFT JOIN workload_events e ON e.stream_id = w.name AND e.stream_version = w.stream_version
+             LEFT JOIN execution_outbox o ON o.source_event_id = e.event_id
+             LEFT JOIN execution_jobs j ON j.job_id = o.message_id
+             LEFT JOIN workload_desired_state d ON d.stream_id = w.name
+             WHERE w.name > $1 AND ($2::text[] IS NULL OR w.owner = ANY($2))
+               AND ($3::text IS NULL OR w.owner = $3) AND ($4::text IS NULL OR w.environment = $4)
+             ORDER BY w.name LIMIT $5",
+        )
+        .bind(query.after.map_or("", Slug::as_str))
+        .bind(query.teams)
+        .bind(query.owner.map(Slug::as_str))
+        .bind(query.environment.map(|environment| environment.as_str()))
+        .bind(query.size.with_lookahead())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(CatalogError::storage)?;
+        rows.into_iter()
+            .map(|row| {
+                let name = Slug::parse(row.name).map_err(CatalogError::storage)?;
+                Ok(CatalogEntry {
+                    projected: projected(name, row.owner, row.environment, row.stream_version)?,
+                    execution_state: row.state,
+                    desired_version: row.desired_version,
+                })
+            })
+            .collect()
+    }
+}
+
 impl WorkloadProjection for Postgres {
     async fn find(&self, name: &Slug) -> Result<Option<ProjectedWorkload>, CatalogError> {
         let row: Option<(String, Option<String>, i64)> = sqlx::query_as(
@@ -317,17 +382,7 @@ impl WorkloadProjection for Postgres {
         .await
         .map_err(CatalogError::storage)?;
         row.map(|(owner, environment, stream_version)| {
-            Ok(ProjectedWorkload {
-                workload: Workload {
-                    name: name.clone(),
-                    owner: Slug::parse(owner).map_err(CatalogError::storage)?,
-                },
-                environment: environment
-                    .map(|value| value.parse())
-                    .transpose()
-                    .map_err(CatalogError::storage)?,
-                stream_version,
-            })
+            projected(name.clone(), owner, environment, stream_version)
         })
         .transpose()
     }

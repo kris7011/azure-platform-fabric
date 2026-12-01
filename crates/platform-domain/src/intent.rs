@@ -12,6 +12,8 @@ pub enum Environment {
 }
 
 impl Environment {
+    pub const ALL: [Self; 3] = [Self::Development, Self::Staging, Self::Production];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Development => "development",

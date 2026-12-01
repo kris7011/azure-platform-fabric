@@ -12,6 +12,29 @@ const MAX_DEPTH: usize = 2;
 
 type Mapping<'a> = BTreeMap<Cow<'a, str>, Node<'a>>;
 
+/// Field values that have the manifest's structure and have not been validated as domain values.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Fields {
+    pub name: String,
+    pub owner: String,
+    pub environment: String,
+}
+
+impl Fields {
+    pub fn validate(&self) -> Result<Manifest, ErrorKind> {
+        Ok(Manifest {
+            workload: Workload {
+                name: Slug::parse(self.name.clone()).map_err(|_| ErrorKind::InvalidName)?,
+                owner: Slug::parse(self.owner.clone()).map_err(|_| ErrorKind::InvalidOwner)?,
+            },
+            environment: self
+                .environment
+                .parse()
+                .map_err(|_| ErrorKind::InvalidEnvironment)?,
+        })
+    }
+}
+
 enum Node<'a> {
     Text(Cow<'a, str>),
     Mapping(Mapping<'a>),
@@ -116,6 +139,11 @@ fn text<'a>(
 }
 
 pub fn parse(body: &[u8]) -> Result<Manifest, ErrorKind> {
+    fields(body)?.validate()
+}
+
+/// Checks syntax, structure, version and kind. `Fields::validate` applies the domain rules.
+pub fn fields(body: &[u8]) -> Result<Fields, ErrorKind> {
     let source = std::str::from_utf8(body)
         .map_err(|_| ErrorKind::InvalidYaml("The manifest must be UTF-8."))?;
     let mut parser = ManifestParser {
@@ -170,14 +198,10 @@ pub fn parse(body: &[u8]) -> Result<Manifest, ErrorKind> {
             return Err(ErrorKind::InvalidYaml(message));
         }
     }
-    Ok(Manifest {
-        workload: Workload {
-            name: Slug::parse(name.into_owned()).map_err(|_| ErrorKind::InvalidName)?,
-            owner: Slug::parse(owner.into_owned()).map_err(|_| ErrorKind::InvalidOwner)?,
-        },
-        environment: environment
-            .parse()
-            .map_err(|_| ErrorKind::InvalidEnvironment)?,
+    Ok(Fields {
+        name: name.into_owned(),
+        owner: owner.into_owned(),
+        environment: environment.into_owned(),
     })
 }
 

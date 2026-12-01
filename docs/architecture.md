@@ -1,6 +1,6 @@
 # Architecture
 
-The five-crate Rust workspace runs an HTTP API, an execution worker, and PostgreSQL. Workload streams are keyed by validated name. Commands reconstruct the aggregate from ordered events and commit each new event with its receipt and workload projection. New manifest events also create an outbox message in that transaction. Catalog and manifest queries read the projection, and execution queries read durable job and receipt state.
+The seven-crate Rust workspace runs an HTTP API, an execution worker, an MCP server, and PostgreSQL. A React portal is served by the API. Workload streams are keyed by validated name. Commands reconstruct the aggregate from ordered events and commit each new event with its receipt and workload projection. New manifest events also create an outbox message in that transaction. Catalog and manifest queries read the projection, and execution queries read durable job and receipt state.
 
 ## Crate dependencies
 
@@ -13,10 +13,13 @@ flowchart LR
     Worker --> App
     Infra --> App
     Infra --> Domain
+    Infra --> Http["platform-http<br/>Bounded client for local services"]
+    Mcp["platform-mcp<br/>Read-only tools"] --> Http
+    Mcp --> Domain
     App --> Domain
 ```
 
-The application models command and correlation identifiers using `uuid`. The domain and application compile independently of Axum, Tokio, SQLx and Azure SDKs. The [boundary check](../scripts/check-boundaries.ps1) enforces direct workspace dependencies and an external dependency allowlist for the inner crates.
+`platform-mcp` cannot depend on the infrastructure or application crates, so it has no path to the database and reads through the API only. The application models command and correlation identifiers using `uuid`. The domain and application compile independently of Axum, Tokio, SQLx and Azure SDKs. The [boundary check](../scripts/check-boundaries.ps1) enforces direct workspace dependencies and an external dependency allowlist for the inner crates.
 
 ## Commands and persistence
 
@@ -212,6 +215,24 @@ flowchart LR
 ```
 
 Telemetry is an infrastructure adapter. The domain and application have no telemetry dependency, and the boundary check refuses one outside the infrastructure crate. `Postgres` carries a `Metrics` handle, so counters sit next to the commit that decides them, and the default handle records nothing. The application owns the recovery report contract and the three recovery evidence kinds. Migration `0007` adds a nullable trace column to the outbox and the table of command totals. [Local observability](observability.md) · [Service objectives](slo.md) · [Recovery](recovery.md)
+
+## Portal, assistance and MCP
+
+```mermaid
+flowchart LR
+    Browser["React portal in the browser"] -- "Same origin" --> Guard["Origin and host check"]
+    MCP["platform-mcp process"] -- "Bearer token of one identity" --> Guard
+    Guard --> Auth["Authentication"]
+    Auth --> Reads["Queries and commands"]
+    Auth --> Assist["Assistance route"]
+    Assist -- "Records the caller may read" --> Reads
+    Assist --> Rules["Deterministic rules"]
+    Assist -. "Optional, validated" .-> Model["Model server on the host"]
+    Reads --> DB[("PostgreSQL")]
+    Files["Built portal in memory"] --> Browser
+```
+
+The portal and the MCP server are clients of the HTTP API and contain no business rules. New reads have ports in the application layer and adapters next to the existing ones. Assistance is a pure application module: it owns facts, rules, the prompt and the validation of answers, and the infrastructure crate implements the one port that leaves the process. Writes still go through the command handler alone. No migration was needed. [Developer portal](developer-portal.md) · [Assistance](assistance.md) · [MCP server](mcp.md) · [Decisions 0023–0026](adr)
 
 ## Offline Azure planning
 

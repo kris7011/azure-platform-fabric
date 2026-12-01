@@ -1,4 +1,4 @@
-use std::{env, net::SocketAddr, str::FromStr, time::Duration};
+use std::{env, net::SocketAddr, path::PathBuf, str::FromStr, time::Duration};
 
 use platform_application::execution::RetryPolicy;
 use sqlx::{
@@ -7,7 +7,7 @@ use sqlx::{
 };
 use thiserror::Error;
 use tracing_subscriber::EnvFilter;
-use url::{Host, Url};
+use url::Url;
 use uuid::Uuid;
 
 #[derive(Debug, Error)]
@@ -126,20 +126,100 @@ fn local_endpoint(value: &str) -> bool {
     let Ok(url) = Url::parse(value) else {
         return false;
     };
-    let local = match url.host() {
-        Some(Host::Ipv4(address)) => address.is_loopback() || address.is_private(),
-        Some(Host::Ipv6(address)) => address.is_loopback() || address.is_unique_local(),
-        Some(Host::Domain(name)) => !name.contains('.'),
-        None => false,
-    };
-    local
-        && url.scheme() == "http"
-        && url.port().is_some_and(|port| port != 0)
-        && url.username().is_empty()
-        && url.password().is_none()
-        && matches!(url.path(), "" | "/")
-        && url.query().is_none()
-        && url.fragment().is_none()
+    platform_http::is_local(&url) && url.port().is_some()
+}
+
+/// A model server that the operator runs. It is never contacted unless the mode asks for it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelConfig {
+    pub endpoint: String,
+    pub model: String,
+    pub timeout: Duration,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AssistanceMode {
+    Disabled,
+    /// Deterministic explanations without a model.
+    Rules,
+    Model(ModelConfig),
+}
+
+/// Settings of the portal and of advisory features. None of them grants access to anything.
+#[derive(Clone, Debug)]
+pub struct ExperienceConfig {
+    pub assistance: AssistanceMode,
+    pub portal_dir: Option<PathBuf>,
+    pub grafana_url: Option<String>,
+}
+
+impl ExperienceConfig {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::load(&read_env)
+    }
+
+    fn load(read: &ReadEnv) -> Result<Self, ConfigError> {
+        let assistance = match read("ASSISTANCE_MODE")?.as_deref() {
+            Some("disabled") => AssistanceMode::Disabled,
+            None | Some("rules") => AssistanceMode::Rules,
+            Some("model") => AssistanceMode::Model(ModelConfig::load(read)?),
+            Some(_) => {
+                return Err(ConfigError {
+                    key: "ASSISTANCE_MODE",
+                    requirement: "use disabled, rules or model",
+                });
+            }
+        };
+        let key = "PORTAL_GRAFANA_URL";
+        let grafana_url = read(key)?.filter(|url| !url.is_empty());
+        if grafana_url
+            .as_deref()
+            .is_some_and(|url| !local_endpoint(url))
+        {
+            return Err(ConfigError {
+                key,
+                requirement: "provide http://host:port with a loopback or private address, localhost or a single-label service name",
+            });
+        }
+        Ok(Self {
+            assistance,
+            portal_dir: read("PORTAL_DIR")?
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from),
+            grafana_url: grafana_url.map(|url| url.trim_end_matches('/').to_owned()),
+        })
+    }
+}
+
+impl ModelConfig {
+    fn load(read: &ReadEnv) -> Result<Self, ConfigError> {
+        let key = "ASSISTANCE_MODEL_ENDPOINT";
+        let endpoint = read(key)?
+            .filter(|endpoint| local_endpoint(endpoint))
+            .ok_or(ConfigError {
+                key,
+                requirement: "provide http://host:port with a loopback or private address, localhost or a single-label service name",
+            })?;
+        let key = "ASSISTANCE_MODEL_NAME";
+        let model = read(key)?
+            .filter(|name| {
+                (1..=100).contains(&name.len())
+                    && name.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric()
+                            || matches!(byte, b'.' | b'_' | b'-' | b':' | b'/')
+                    })
+            })
+            .ok_or(ConfigError {
+                key,
+                requirement: "provide a model name of 1 to 100 letters, digits or . _ - : /",
+            })?;
+        let timeout = number(read, "ASSISTANCE_MODEL_TIMEOUT_MS", 10_000, 200, 60_000)?;
+        Ok(Self {
+            endpoint,
+            model,
+            timeout: Duration::from_millis(timeout),
+        })
+    }
 }
 
 pub struct DatabaseConfig {
@@ -458,6 +538,54 @@ mod tests {
             ("TELEMETRY_STATE_INTERVAL_MS", "60001"),
         ] {
             assert_eq!(telemetry(&[(key, value)]).unwrap_err().key, key);
+        }
+    }
+
+    fn experience(
+        values: &[(&'static str, &'static str)],
+    ) -> Result<ExperienceConfig, ConfigError> {
+        let values = values.to_vec();
+        ExperienceConfig::load(&move |key| {
+            let found = values.iter().find(|(name, _)| *name == key);
+            Ok(found.map(|(_, value)| (*value).to_owned()))
+        })
+    }
+
+    #[test]
+    fn no_model_is_contacted_unless_the_operator_asks_for_it() {
+        let config = experience(&[]).unwrap();
+        assert_eq!(config.assistance, AssistanceMode::Rules);
+        assert!(config.portal_dir.is_none() && config.grafana_url.is_none());
+        // A model endpoint alone changes nothing.
+        let model = [
+            ("ASSISTANCE_MODEL_ENDPOINT", "http://127.0.0.1:11434"),
+            ("ASSISTANCE_MODEL_NAME", "example:7b"),
+        ];
+        assert_eq!(
+            experience(&model).unwrap().assistance,
+            AssistanceMode::Rules
+        );
+        let enabled = [model[0], model[1], ("ASSISTANCE_MODE", "model")];
+        let AssistanceMode::Model(config) = experience(&enabled).unwrap().assistance else {
+            panic!("the model mode was not selected");
+        };
+        assert_eq!(config.timeout, Duration::from_secs(10));
+        for (key, value) in [
+            ("ASSISTANCE_MODE", "gpt"),
+            ("ASSISTANCE_MODEL_ENDPOINT", "http://example.com:80"),
+            ("ASSISTANCE_MODEL_ENDPOINT", "https://127.0.0.1:443"),
+            ("ASSISTANCE_MODEL_NAME", ""),
+            ("ASSISTANCE_MODEL_NAME", "name with spaces"),
+            ("ASSISTANCE_MODEL_TIMEOUT_MS", "0"),
+            ("PORTAL_GRAFANA_URL", "http://grafana.example.com:3000"),
+            ("PORTAL_GRAFANA_URL", "javascript:alert(1)"),
+        ] {
+            let mut values: Vec<_> = enabled
+                .into_iter()
+                .filter(|(name, _)| *name != key)
+                .collect();
+            values.push((key, value));
+            assert_eq!(experience(&values).unwrap_err().key, key, "{value}");
         }
     }
 

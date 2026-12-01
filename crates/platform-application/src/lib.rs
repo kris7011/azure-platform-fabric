@@ -1,4 +1,5 @@
 pub mod access;
+pub mod assistance;
 mod commands;
 pub mod compliance;
 pub mod evidence;
@@ -17,7 +18,8 @@ pub use commands::{
     Intent, WorkloadCommands,
 };
 pub use queries::{
-    EventPage, EventPageRequest, ProjectedWorkload, WorkloadProjection, WorkloadQueries,
+    CatalogEntry, CatalogQuery, CatalogReader, EventPage, EventPageRequest, ProjectedWorkload,
+    WorkloadProjection, WorkloadQueries,
 };
 
 #[derive(Debug, Error)]

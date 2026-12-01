@@ -2,7 +2,7 @@ use std::future::Future;
 
 use platform_domain::{Environment, Manifest, Slug, Workload};
 
-use crate::{CatalogError, EventRecord, workload_name};
+use crate::{CatalogError, EventRecord, execution::queries::PageSize, workload_name};
 
 pub struct ProjectedWorkload {
     pub workload: Workload,
@@ -39,6 +39,31 @@ impl EventPageRequest {
 pub struct EventPage {
     pub events: Vec<EventRecord>,
     pub next_after_version: Option<i64>,
+}
+
+/// One bounded catalog page in name order. `teams` limits rows to their current owner and `None` is
+/// reserved for the trusted local caller.
+pub struct CatalogQuery<'a> {
+    pub teams: Option<&'a [String]>,
+    pub owner: Option<&'a Slug>,
+    pub environment: Option<Environment>,
+    pub after: Option<&'a Slug>,
+    pub size: PageSize,
+}
+
+/// The read model of one workload with the state of its latest intent.
+pub struct CatalogEntry {
+    pub projected: ProjectedWorkload,
+    pub execution_state: String,
+    pub desired_version: Option<i64>,
+}
+
+pub trait CatalogReader: Send + Sync {
+    /// Returns one row more than the page size when another page exists.
+    fn catalog(
+        &self,
+        query: CatalogQuery<'_>,
+    ) -> impl Future<Output = Result<Vec<CatalogEntry>, CatalogError>> + Send;
 }
 
 pub trait WorkloadProjection: Send + Sync {

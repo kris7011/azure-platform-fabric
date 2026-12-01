@@ -14,6 +14,7 @@ opentelemetry-otlp.workspace = true
 opentelemetry_sdk.workspace = true
 platform-application.workspace = true
 platform-domain.workspace = true
+platform-http.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

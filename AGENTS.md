@@ -3,7 +3,7 @@
 ## Scope and evidence
 
 - Read [README.md](README.md), [ROADMAP.md](ROADMAP.md), and the relevant ADRs before changing platform behavior.
-- Phases 1–6 cover the local foundation, declarative intent, durable execution, offline Azure planning, local governance and FinOps, and local observability and recovery. Treat Phase 7 as design until its implementation is authorized.
+- Phases 1–7 cover the local foundation, declarative intent, durable execution, offline Azure planning, local governance and FinOps, local observability and recovery, and the portal, advisory assistance and read-only MCP tools.
 - Keep offline policy results, synthetic costs and candidate control evidence labeled as such. Never record `provider_observed` evidence without an authorized provider result, and never describe the ISO mapping as conformity.
 - Describe implemented behavior and planned work accurately. Report executed checks, skipped checks, and their outcomes separately.
 - Obtain explicit approval before any operation against an Azure subscription or Entra tenant, including live what-if calls. Keep routine development, tests, and CI subscription-free.
@@ -23,6 +23,9 @@
 - Keep OpenTelemetry in `platform-infrastructure`. List every metric, label and label value in `infra/observability/metrics.json`, and use constants or route templates as label values. Count a success only after its commit.
 - Never let telemetry change a durable outcome. Keep it disabled by default, bounded and local. Export no names, identities, bodies, tokens, SQL or error text.
 - Treat absent or sparse data as unknown in rules, dashboards and reports. Label SLO targets as illustrative and recovery times as observations.
+- Keep business rules out of the portal. Check every API answer against `contracts.ts`, send requests through the client only, render text only, and keep tokens in memory. Send a write once for each confirmed command and reuse its command ID on a retry.
+- Keep assistance advisory. Collect facts with the caller's permissions, give providers no tools, discard an answer that fails validation, and label its origin. Never describe rules or scripted fixtures as model output.
+- Keep MCP tools read-only and listed in `docs/mcp.md`. Add no dependency to `platform-mcp` that can reach the database, and no tool that takes a path, a query or a command.
 - Restore only into a database that the recovery tool created. Record recovery evidence only from an exercise that was run.
 - Avoid credentials in code, Compose defaults, test fixtures, logs, and commits. Use generated local credentials and synthetic workload names. Use a disposable database for SQLx integration tests.
 
@@ -31,5 +34,6 @@
 - Run format, Clippy with warnings denied, workspace tests, release build, boundary checks, and quiet Compose validation before merging.
 - Run the opt-in PostgreSQL suite, Compose smoke test and durable execution demo when a Docker engine and disposable database are available. Exercise the normal HTTP entry point for changes to API behavior.
 - Run `node --test scripts/tests/recovery.test.mjs`, `node scripts/validate-observability.mjs` and the Phase 6 demo after changes to telemetry, rules, dashboards, the overlay or recovery.
+- Run `bash scripts/portal-ci.sh`, or its steps, after changes to the portal, the API contract, assistance or MCP. The Phase 7 drill needs Docker, Rust and Node.js.
 - Validate the pinned Bicep graph and run the Phase 4 and 5 demos with synthetic identities. Refresh `crates/platform-api/tests/fixtures/workload.json` when the compiled workload template changes. Report offline compiler and fixture results separately from any future Azure provider evidence.
 - Commit Cargo.lock for reproducibility and use `--locked` on CI and container builds. Update documentation alongside changes to configuration or behavior.

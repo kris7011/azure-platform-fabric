@@ -12,9 +12,10 @@ use crate::{
     EventRecord,
     access::{Permission, Principal, PrincipalId},
     evidence::EvidenceKind,
+    execution::queries::PageSize,
     governance::{Clearance, GovernanceBinding, GovernanceTransaction, Governor, plan_evidence},
 };
-pub use artifact::{Plan, Planner, Targets, sha256};
+pub use artifact::{LandingZone, Plan, Planner, Targets, sha256};
 
 #[derive(Debug, Error)]
 pub enum PlanError {
@@ -191,6 +192,17 @@ pub trait PlanningTransaction: GovernanceTransaction {
     fn commit(self) -> impl Future<Output = Result<(), PlanError>> + Send;
 }
 
+/// Plans of one workload in creation order. `teams` restricts every row to its recorded owner.
+pub trait PlanReader: Send + Sync {
+    fn plans(
+        &self,
+        workload: &Slug,
+        teams: &[String],
+        after: i64,
+        size: PageSize,
+    ) -> impl Future<Output = Result<Vec<Plan>, PlanError>> + Send;
+}
+
 /// The authenticated principal and the request correlation ID recorded with its evidence.
 #[derive(Clone, Copy)]
 pub struct Caller<'a> {
@@ -211,6 +223,15 @@ impl<S: PlanningStore> Planning<S> {
             planner,
             governor,
         }
+    }
+
+    pub fn planner(&self) -> &Planner {
+        &self.planner
+    }
+
+    /// Whether this instance evaluates policy before it lets an approval pass.
+    pub fn governed(&self) -> bool {
+        self.governor.is_some()
     }
 
     pub async fn create(

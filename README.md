@@ -1,6 +1,8 @@
 # Azure Platform Fabric
 
-Azure Platform Fabric is an Internal Developer Platform portfolio project. The local Rust API records versioned workload intent. PostgreSQL stores the event history and a transactional outbox. A Rust worker reconciles the intent into inspectable local desired state. Local development requires no Azure subscription.
+Azure Platform Fabric is an Internal Developer Platform portfolio project. The local Rust API records versioned workload intent. PostgreSQL stores the event history and a transactional outbox. A Rust worker reconciles the intent into inspectable local desired state. A React portal offers self-service on the same API, and a read-only MCP server lets AI clients inspect it. Local development requires no Azure subscription, no AI subscription and no API key.
+
+![Workload catalog of the developer portal](docs/images/portal-catalog.png)
 
 ## Platform engineering objectives
 
@@ -17,14 +19,16 @@ Azure Platform Fabric is an Internal Developer Platform portfolio project. The l
 | Phase 3 durable execution | Merged in [PR #2](https://github.com/kris7011/azure-platform-fabric/pull/2). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46246334977) and [hosted main CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46246919199) passed. The latter verified `83019d2`. |
 | Phase 4 Azure landing zones | Merged in [PR #3](https://github.com/kris7011/azure-platform-fabric/pull/3). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46256051443) and [hosted main CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46256855825) passed. The latter verified `410e09b`. Bicep landing zones, offline plans and operation-bound approvals with Entra-format tokens. Live Azure execution is disabled. |
 | Phase 5 governance and FinOps | Merged in [PR #4](https://github.com/kris7011/azure-platform-fabric/pull/4). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46274060538) and [hosted main CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46275271224) passed. The latter verified `78314b4`. Offline policy evaluation, exceptions, policy-bound approvals, audit evidence, a candidate ISO/IEC 27001 mapping and synthetic FinOps. |
-| Phase 6 observability and operations | Implemented and locally verified with 100 database-free and 53 PostgreSQL tests, including all 100 tests of Phases 1–5. OpenTelemetry traces and metrics, Prometheus, Tempo, Grafana, illustrative SLOs, alerts, verified backup and restore, and recovery drills. Hosted CI is pending. |
-| Phase 7 | Planned in the [roadmap](ROADMAP.md). |
+| Phase 6 observability and operations | Merged in [PR #5](https://github.com/kris7011/azure-platform-fabric/pull/5). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46415588715) and [hosted main CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46418448733) passed. The latter verified `2cc0a18`. OpenTelemetry traces and metrics, Prometheus, Tempo, Grafana, illustrative SLOs, alerts, verified backup and restore, and recovery drills. |
+| Phase 7 developer experience | Implemented and locally verified. React and TypeScript portal, advisory assistance that works without a model, and a read-only MCP server. Hosted CI results are in the pull request. |
 
 ### Architecture and stack
 
 ```mermaid
 flowchart LR
-    Client["Developer or test client"] --> API["Axum API"]
+    Portal["React portal"] --> API["Axum API"]
+    Mcp["Read-only MCP server"] --> API
+    Client["Developer or test client"] --> API
     API --> Commands["Command handler"]
     API --> Queries["Query handler"]
     Commands --> Domain["Workload aggregate"]
@@ -38,7 +42,7 @@ flowchart LR
     API --> Runtime
 ```
 
-The five-crate workspace uses Rust, Axum, Tokio, Serde, SQLx, PostgreSQL 17, and `tracing`. Docker Compose runs the local services. GitHub Actions and Azure DevOps use a shared validation script. The worker uses leased PostgreSQL jobs with fenced acknowledgements, durable retries, and inspectable dead letters. [Architecture and crate dependencies](docs/architecture.md)
+The seven-crate workspace uses Rust, Axum, Tokio, Serde, SQLx, PostgreSQL 17, and `tracing`. The portal uses React, TypeScript, Vite, TanStack Query and Zod. Docker Compose runs the local services. GitHub Actions and Azure DevOps use a shared validation script. The worker uses leased PostgreSQL jobs with fenced acknowledgements, durable retries, and inspectable dead letters. [Architecture and crate dependencies](docs/architecture.md)
 
 ## Start locally
 
@@ -143,6 +147,30 @@ docker compose -f compose.yaml -f compose.observability.yaml --profile worker up
 | `platform-api record-recovery REPORT` | Record a validated backup, restore or drill report as evidence |
 | `node scripts/recovery.mjs` | Back up, verify, restore and drop disposable databases |
 
+## Try the developer portal
+
+Build the portal with Node.js 22.12 or later and open `http://127.0.0.1:8080/portal/`.
+
+```bash
+npm ci --ignore-scripts --prefix portal
+npm run build --prefix portal
+docker compose -f compose.yaml -f compose.portal.yaml --profile worker up --build --wait
+```
+
+Planning, governance, evidence and cost pages need authenticated identities. With Rust, Node.js and Docker, this command starts a seeded platform with synthetic identities and prints where their tokens are. Ctrl+C removes everything.
+
+```bash
+node scripts/phase7-demo.mjs --serve
+```
+
+Without `--serve` the same script runs 14 asserted steps, including the MCP server, hostile model answers, a database outage and the browser tests. It uses its own database container and native processes.
+
+| | |
+| --- | --- |
+| ![Manifest editor with preview and advisory review](docs/images/portal-manifest.png) | ![Offline policy evaluation with findings](docs/images/portal-governance.png) |
+
+[Developer portal](docs/developer-portal.md) · [Assistance](docs/assistance.md) · [MCP server and client configuration](docs/mcp.md) · [Runbook](docs/runbooks/developer-portal.md)
+
 ## HTTP API
 
 | Method and path | Success | Behavior |
@@ -160,8 +188,12 @@ docker compose -f compose.yaml -f compose.observability.yaml --profile worker up
 | GET `/v1/jobs/{id}` | `200` | Returns state, lease, retry budget, and a sanitized result. |
 | GET `/v1/jobs/{id}/attempts` | `200` | Lists the job's durable attempts in generation order. |
 | GET `/v1/jobs/dead-letter` | `200` | Lists currently dead-lettered jobs in UUID order. |
+| GET `/v1/workload-catalog` | `200` | Lists workloads that the caller may read, in name order. |
+| POST `/v1/workload-manifests/validation` | `200` | Validates a manifest like a submission and records nothing. |
+| GET `/v1/session` | `200` | Describes the caller's mode, permissions and configured capabilities. |
+| POST `/v1/assistance` | `200` | Returns advisory text about a record or a draft. |
 
-Planning, governance, evidence and cost routes need an authenticated principal and are described in their own documents. Trusted-local mode has no access to them.
+Planning, governance, evidence and cost routes need an authenticated principal and are described in their own documents. Trusted-local mode has no access to them. Requests that a browser sends from another origin receive `403 origin_not_allowed`. [Additions of Phase 7](docs/developer-portal.md#api-additions)
 
 A name or owner must be 1–63 characters, with lowercase ASCII letters or digits and single hyphens between segments. The owner is a team identifier for catalog metadata. JSON and YAML writes each have a 4 KiB request limit. API errors use the envelope below. Malformed input or unexpected fields return `400`, invalid slugs return `422`, unsupported content types return `415`, and oversized bodies return `413`. [Phase 2 request headers, response schemas and error codes](docs/declarative-intent.md#http-contract)
 
@@ -202,6 +234,8 @@ The API reads process environment variables. Compose reads `.env` for interpolat
 | `API_READINESS_TIMEOUT_MS` | `1000` | 50–10000 ms |
 | `API_SHUTDOWN_TIMEOUT_SECS` | `10` | 1–60 seconds |
 | `TELEMETRY_MODE` | `disabled` | `otlp` exports to a local collector. [All telemetry settings](docs/observability.md#configuration) |
+| `PORTAL_DIR`, `PORTAL_GRAFANA_URL` | unset | Built portal and link target. [Portal settings](docs/developer-portal.md#start) |
+| `ASSISTANCE_MODE` | `rules` | `disabled`, `rules` or `model`. [All assistance settings](docs/assistance.md#configuration) |
 | `RUST_LOG` | `info` | A tracing filter such as `info,platform_api=debug`. Also used by the worker. |
 
 Compose binds the published API port to host loopback and keeps PostgreSQL on the container network. The application rejects `PGHOSTADDR` because SQLx can otherwise use it to override the URL host. Startup connects to PostgreSQL and applies the embedded migrations before binding HTTP. On shutdown, the API cancels in-progress startup or drains active requests and closes the pool within its configured deadline.
@@ -255,17 +289,19 @@ Phase 3 local validation passed 22 database-free tests and 13 opt-in PostgreSQL 
 
 Phase 4 local validation passed 31 database-free tests and 17 opt-in PostgreSQL tests, including all 35 baseline tests. The shared CI script and standalone Phase 2 demo passed. Bicep 0.47.16 linted and compiled 14 templates and built 12 parameter sets. The authenticated Phase 4 demo verified artifact digests and single-use approval through the containerized API and worker.
 
-Phase 5 local validation passed 64 database-free tests and 36 opt-in PostgreSQL tests, including all 48 baseline tests. Bicep 0.47.16 linted and compiled 19 templates and built 16 parameter sets. Hosted Phase 5 CI has not run yet.
+Phase 5 local validation passed 64 database-free tests and 36 opt-in PostgreSQL tests, including all 48 baseline tests. Bicep 0.47.16 linted and compiled 19 templates and built 16 parameter sets.
 
-GitHub Actions and Azure Pipelines use the same [validation script](scripts/ci.sh) and run on pushes to `main` or `master`. The script runs the opt-in suites against disposable PostgreSQL, then runs smoke and the Phase 3, 4 and 5 demos in separate Compose stacks. The Phase 4 and 5 demos run Bicep compile, lint and policy traceability checks. See `azure-pipelines.yml` for the Microsoft-hosted Ubuntu job. For Azure Repos, configure PR validation through the target branch's build validation policy.
+Phase 7 local validation passed 159 database-free and 60 PostgreSQL tests, including all 153 tests of Phases 1–6 without a change to them, 73 component tests and 30 browser tests. 94 deliberate source mutations, 61 in Rust and 33 in TypeScript, were applied one at a time. The tests noticed 93. The survivor showed that nothing checked the exclusion of assistance from the service level indicator, and a test now does.
+
+GitHub Actions and Azure Pipelines use the same [validation script](scripts/ci.sh) and run on pushes to `main` or `master`. The script runs the opt-in suites against disposable PostgreSQL, then runs smoke and the Phase 3, 4 and 5 demos in separate Compose stacks. Separate jobs run the Phase 6 drill and the [portal validation](scripts/portal-ci.sh) with its dependency check. The Phase 4 and 5 demos run Bicep compile, lint and policy traceability checks. See `azure-pipelines.yml` for the Microsoft-hosted Ubuntu job. For Azure Repos, configure PR validation through the target branch's build validation policy.
 
 ## Security limitations
 
-Use synthetic workload metadata. Host HTTP is loopback-only by default. PostgreSQL is private to the Compose network unless the optional loopback overlay is enabled. In trusted-local mode the API accepts catalog and execution requests without authentication. Local HTTP and Compose database traffic use plaintext. Entra mode validates signed tokens against configured keys and is verified with local identities only. Approved cloud execution is planned. [Security boundaries](docs/security.md) · [Container advisory review](docs/container-security.md)
+Use synthetic workload metadata. Host HTTP is loopback-only by default. PostgreSQL is private to the Compose network unless the optional loopback overlay is enabled. In trusted-local mode the API accepts catalog and execution requests without authentication. Local HTTP and Compose database traffic use plaintext. Entra mode validates signed tokens against configured keys and is verified with local identities only. The portal has no sign-in and takes a token from the user. Assistance is advisory. Approved cloud execution is planned. [Security boundaries](docs/security.md) · [Container advisory review](docs/container-security.md)
 
 ## Roadmap and portfolio evidence
 
-The [project walkthrough](docs/PROJECT_WALKTHROUGH.md) explains the system and its decisions. The seven-phase roadmap covers declarative intent, durable execution, Azure landing zones, governance and cost, observability, and developer experience. The competency matrix links each implemented skill to source or test evidence and identifies the planned artifacts for the remaining phases. [Roadmap](ROADMAP.md) · [Competency-to-evidence matrix](docs/competency-matrix.md)
+The [project walkthrough](docs/PROJECT_WALKTHROUGH.md) explains the system and its decisions. The seven-phase roadmap covers declarative intent, durable execution, Azure landing zones, governance and cost, observability, and developer experience. The competency matrix links each implemented skill to source or test evidence and identifies what needs a real provider. [Roadmap](ROADMAP.md) · [Competency-to-evidence matrix](docs/competency-matrix.md)
 
 ## Project documentation
 
@@ -275,6 +311,7 @@ The [project walkthrough](docs/PROJECT_WALKTHROUGH.md) explains the system and i
 - [Architecture decision records](docs/adr/)
 - [Governance-aware approvals](docs/governance-approvals.md) and [audit evidence](docs/audit-evidence.md)
 - [FinOps model](docs/finops.md) and [budgets](docs/budgets.md)
+- [Developer portal](docs/developer-portal.md), [assistance](docs/assistance.md) and [MCP server](docs/mcp.md)
 - [Project walkthrough](docs/PROJECT_WALKTHROUGH.md)
 - [Security boundaries](docs/security.md)
 - [Rust for C# and .NET developers](docs/rust-for-dotnet.md)

@@ -292,7 +292,7 @@ async fn request_exception(
 ) -> Result<impl IntoResponse, ApiError> {
     let (service, principal) = service(&state, &actor, Permission::ExceptionRequester, id)?;
     let name = name(path, id)?;
-    let request = planning::json(body, id)?;
+    let request = planning::body(body, id)?;
     planning::plan_id(&request.plan_id, id)?;
     let exception = observed(
         &state,
@@ -367,7 +367,7 @@ async fn decide(
 ) -> Result<impl IntoResponse, ApiError> {
     let (service, principal) = service(&state, &actor, Permission::ExceptionApprover, id)?;
     let (name, record) = record(path, id)?;
-    let request = planning::json(body, id)?;
+    let request = planning::body(body, id)?;
     let (decision, transition) = match request.decision {
         DecisionName::Approve => (Decision::Approve, "approved"),
         DecisionName::Reject => (Decision::Reject, "rejected"),

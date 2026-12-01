@@ -1,5 +1,8 @@
 pub mod admin;
+mod assistance;
 mod auth;
+mod browser;
+mod catalog;
 mod correlation;
 mod error;
 mod execution;
@@ -7,10 +10,13 @@ mod governance;
 mod intent;
 mod manifest;
 mod planning;
+mod portal;
+mod session;
 
 pub use auth::AuthMode;
 pub use governance::governor_from_env;
 pub use planning::planner_from_env;
+pub use portal::Portal;
 
 use std::{sync::Arc, time::Duration};
 
@@ -27,11 +33,14 @@ use error::{ApiError, ErrorKind};
 use platform_application::{
     WorkloadCommands, WorkloadQueries,
     access::{Actor, Permission},
+    assistance::Assistant,
     governance::Governor,
     planning::{Planner, Planning},
 };
 use platform_domain::{Slug, Workload};
 use platform_infrastructure::{
+    assistance::ChatModel,
+    config::{AssistanceMode, ExperienceConfig},
     postgres::Postgres,
     telemetry::{TRACE_TARGET, metrics::Readiness},
 };
@@ -45,6 +54,42 @@ struct AppState {
     database: Postgres,
     readiness_timeout: Duration,
     planning: Option<Planning<Postgres>>,
+    assistance: Option<Assistant<ChatModel>>,
+    grafana_url: Option<String>,
+}
+
+/// The portal and advisory features of one instance.
+pub struct Experience {
+    assistance: Option<Assistant<ChatModel>>,
+    portal: Option<Portal>,
+    grafana_url: Option<String>,
+}
+
+impl Default for Experience {
+    fn default() -> Self {
+        Self {
+            assistance: Some(Assistant::new(None)),
+            portal: None,
+            grafana_url: None,
+        }
+    }
+}
+
+impl Experience {
+    pub fn load(config: &ExperienceConfig) -> Result<Self, &'static str> {
+        let assistance = match &config.assistance {
+            AssistanceMode::Disabled => None,
+            AssistanceMode::Rules => Some(Assistant::new(None)),
+            AssistanceMode::Model(model) => Some(Assistant::new(Some(
+                ChatModel::new(model).map_err(|_| "Invalid assistance model endpoint")?,
+            ))),
+        };
+        Ok(Self {
+            assistance,
+            portal: config.portal_dir.as_deref().map(Portal::load).transpose()?,
+            grafana_url: config.grafana_url.clone(),
+        })
+    }
 }
 
 pub fn app(database: Postgres, readiness_timeout: Duration) -> Router {
@@ -68,6 +113,24 @@ pub fn governed_app(
     planner: Option<Planner>,
     governor: Option<Governor>,
 ) -> Router {
+    portal_app(
+        database,
+        readiness_timeout,
+        mode,
+        planner,
+        governor,
+        Experience::default(),
+    )
+}
+
+pub fn portal_app(
+    database: Postgres,
+    readiness_timeout: Duration,
+    mode: AuthMode,
+    planner: Option<Planner>,
+    governor: Option<Governor>,
+    experience: Experience,
+) -> Router {
     let metrics = database.metrics().clone();
     let state = Arc::new(AppState {
         commands: WorkloadCommands::new(database.clone()),
@@ -75,12 +138,24 @@ pub fn governed_app(
         planning: planner.map(|planner| Planning::new(database.clone(), planner, governor)),
         database,
         readiness_timeout,
+        assistance: experience.assistance,
+        grafana_url: experience.grafana_url,
     });
 
     let protected = Router::new()
         .route("/v1/workloads", post(register))
         .route("/v1/workloads/{name}", get(get_workload))
+        .route("/v1/workload-catalog", get(catalog::list))
         .route("/v1/workload-manifests", post(intent::submit))
+        .route(
+            "/v1/workload-manifests/validation",
+            post(catalog::validate_manifest),
+        )
+        .route("/v1/session", get(session::describe))
+        .route(
+            "/v1/assistance",
+            post(assistance::advise).layer(DefaultBodyLimit::max(assistance::MAX_BODY_BYTES)),
+        )
         .route(
             "/v1/workloads/{name}/manifest",
             get(intent::get_manifest).put(intent::update),
@@ -93,7 +168,16 @@ pub fn governed_app(
         .route("/v1/jobs/{id}/attempts", get(execution::attempts))
         .merge(planning::routes())
         .merge(governance::routes())
-        .route_layer(middleware::from_fn_with_state(mode, auth::authenticate));
+        .route_layer(middleware::from_fn_with_state(
+            mode.clone(),
+            auth::authenticate,
+        ))
+        .route_layer(middleware::from_fn_with_state(
+            mode,
+            browser::same_origin_only,
+        ));
+    // Static files carry no data, so they stay outside request metrics and correlation.
+    let portal = experience.portal.map(Portal::routes).unwrap_or_default();
     Router::new()
         .route("/health/live", get(live))
         .route("/health/ready", get(ready))
@@ -103,6 +187,7 @@ pub fn governed_app(
         .layer(DefaultBodyLimit::max(4 * 1024))
         .layer(middleware::from_fn_with_state(metrics, correlate))
         .with_state(state)
+        .merge(portal)
 }
 
 #[derive(Serialize)]

@@ -1,16 +1,16 @@
 # Roadmap
 
-Phases 1–6 implement the local foundation, declarative intent, durable execution, offline Azure planning, local governance and FinOps, and local observability and recovery. Phase 7 describes intended deliverables and acceptance criteria. The local development path remains subscription-free across phases. Cloud work requires explicit approval for the target tenant, subscription and operation.
+Phases 1–7 implement the local foundation, declarative intent, durable execution, offline Azure planning, local governance and FinOps, local observability and recovery, and the developer experience. The local development path remains subscription-free across phases. Cloud work requires explicit approval for the target tenant, subscription and operation.
 
-| Phase | Status | Planned outcome |
+| Phase | Status | Outcome |
 | --- | --- | --- |
 | 1. Platform foundation | Implemented | Rust workspace, workload catalog, PostgreSQL, operational HTTP contract, Docker and build pipelines |
 | 2. Declarative intent | Implemented and hosted CI verified | Versioned YAML manifests, CQRS, event sourcing and replayable query models |
 | 3. Durable execution | Implemented and hosted CI verified | Transactional outbox, leased jobs, idempotent local desired state, retries, reconciliation and failure drills |
 | 4. Azure landing zones | Offline implementation, hosted CI verified | Bicep landing zones and private networking, Entra-format token validation, scoped roles and durable planning and approval |
 | 5. Governance and cost | Implemented and hosted CI verified | Azure Policy as code, local evaluation, exceptions, governed approvals, audit evidence, candidate ISO/IEC 27001 mapping and FinOps |
-| 6. Observability and operations | Implemented, locally verified | OpenTelemetry, Prometheus, Tempo, Grafana, SLOs, alerts, backup and restore, and incident drills |
-| 7. Developer experience | Planned | React and TypeScript portal, documented AI-assisted workflows and scoped MCP tools |
+| 6. Observability and operations | Implemented and hosted CI verified | OpenTelemetry, Prometheus, Tempo, Grafana, SLOs, alerts, backup and restore, and incident drills |
+| 7. Developer experience | Implemented, locally verified | React and TypeScript portal, documented AI-assisted workflows and scoped MCP tools |
 
 ## Phase 1 — Platform foundation
 
@@ -46,10 +46,10 @@ Local exit criteria covered reproducible evidence from labeled fixtures, a sourc
 
 Implemented [OpenTelemetry traces and metrics](docs/observability.md) for the API and worker, with one trace from the HTTP command through the outbox to the attempt, also after a worker restart. A local collector, Prometheus, Tempo and Grafana run in an optional overlay. [Service objectives](docs/slo.md) have tested recording rules, error budgets and multiwindow alerts, and every alert has a runbook. [Recovery](docs/recovery.md) takes logical backups from one snapshot, restores them into new databases and verifies content, digests and replay.
 
-Local exit criteria covered a fault drill with a trace, provisioned dashboards that answer from real data, measured recovery and updated runbooks. Local validation passed 100 database-free tests and 53 opt-in PostgreSQL tests, including all 100 earlier tests. The [demo](scripts/phase6-demo.mjs) exercises database, worker and collector interruption and a restore with a known post-backup change. Targets are illustrative, rule tests use synthetic series, and one short local drill says nothing about 30 day reliability or production recovery. Alert delivery, point-in-time recovery, off-host backups and provider monitoring are not implemented. Hosted CI for this phase is pending.
+Local exit criteria covered a fault drill with a trace, provisioned dashboards that answer from real data, measured recovery and updated runbooks. Local validation passed 100 database-free tests and 53 opt-in PostgreSQL tests, including all 100 earlier tests. The [demo](scripts/phase6-demo.mjs) exercises database, worker and collector interruption and a restore with a known post-backup change. Targets are illustrative, rule tests use synthetic series, and one short local drill says nothing about 30 day reliability or production recovery. Alert delivery, point-in-time recovery, off-host backups and provider monitoring are not implemented. Phase 6 merged in [PR #5](https://github.com/kris7011/azure-platform-fabric/pull/5). [PR CI](https://github.com/kris7011/azure-platform-fabric/actions/runs/46415588715) and [hosted main CI for `2cc0a18`](https://github.com/kris7011/azure-platform-fabric/actions/runs/46418448733) passed.
 
 ## Phase 7 — Developer experience
 
-Build a React and TypeScript portal for manifest submission, catalog lookup, validation feedback, job history and evidence access. Document AI-assisted manifest review and diagnostics with human review for proposed changes. Expose scoped MCP tools for read-only catalog, status and evidence queries. Treat tool output and manifests as untrusted input. Approved cloud execution stays behind the platform's existing approval boundary.
+Implemented a [React and TypeScript portal](docs/developer-portal.md) on the API's own origin for catalog, registration, manifest editing with server validation and preview, history, execution, dead letters, plans, governance, evidence and costs. [Assistance](docs/assistance.md) explains drafts, executions, plans and findings with deterministic rules, or with a model server on the host whose answers are validated and labeled. A [read-only MCP server](docs/mcp.md) offers twelve tools in front of the API and acts with one identity. Approved cloud execution stays behind the platform's existing approval boundary.
 
-Exit criteria include a local walkthrough from draft to recorded intent, accessible error handling, tested entitlement checks where identities are available, and a reviewable inventory of MCP tools and their capabilities.
+The exit criteria were a local walkthrough from draft to recorded intent, accessible error handling, tested entitlement checks and a reviewable inventory of MCP tools. The [drill](scripts/phase7-demo.mjs) covers them with real processes, a real browser and synthetic identities. Local validation passed 159 database-free and 60 PostgreSQL tests, including all 153 earlier tests, 73 component tests and 30 browser tests. No sign-in, no hosted model, no run against a real model and no production deployment is part of this phase. Hosted CI results are in the pull request.
