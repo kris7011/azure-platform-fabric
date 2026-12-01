@@ -64,7 +64,8 @@ export function CatalogPage() {
                 ]}
               />
             )}
-            <Pager pages={pages} next={next_after} label="Workload" />
+            {/* While a page loads, the rows and the cursor of the page before it are still shown. */}
+            <Pager pages={pages} next={catalog.isPlaceholderData ? null : next_after} label="Workload" />
           </>
         )}
       </Loaded>

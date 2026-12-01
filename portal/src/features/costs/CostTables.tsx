@@ -32,7 +32,7 @@ function CostTable({ scope, period }: { scope: CostScope; period: string }) {
         {({ items, next_after }) => (
           <>
             {items.length === 0 ? (
-              <Empty>No allocation run covers this month. Its costs are unknown and not zero.</Empty>
+              <Empty>No allocated cost is recorded for this scope and month. Without an allocation run, costs are unknown and not zero.</Empty>
             ) : (
               <DataTable
                 caption="Allocated costs"

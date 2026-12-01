@@ -1,10 +1,11 @@
 import { QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useMemo, useState, type ReactNode } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router';
+import { BrowserRouter, Route, Routes, useLocation } from 'react-router';
 import { ApiFailure, createClient } from '../api/client';
 import { ApiContext, SessionContext, useApi } from '../api/context';
 import { createApi } from '../api/endpoints';
 import { createQueryClient } from '../api/query';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { ErrorNotice, Loading } from '../components/states';
 import { AccessPage } from '../features/access/AccessPage';
 import { AuditPage } from '../features/audit/AuditPage';
@@ -104,28 +105,31 @@ function SessionGate({ rejected, onToken, onLeave, children }: GateProps) {
 }
 
 export function Screens() {
+  const { pathname } = useLocation();
   return (
-    <Routes>
-      <Route index element={<CatalogPage />} />
-      <Route path="register" element={<RegisterPage />} />
-      <Route path="manifests/new" element={<NewManifestPage />} />
-      <Route path="workloads/:name" element={<WorkloadPage />} />
-      <Route path="workloads/:name/:section" element={<WorkloadPage />} />
-      <Route path="operations" element={<OperationsPage />} />
-      <Route path="jobs/:id" element={<JobPage />} />
-      <Route path="platform" element={<PlatformPage />} />
-      <Route path="costs" element={<CostsPage />} />
-      <Route path="audit" element={<AuditPage />} />
-      <Route path="observability" element={<ObservabilityPage />} />
-      <Route
-        path="*"
-        element={
-          <section>
-            <h1>Page not found</h1>
-            <p>This address does not belong to the portal.</p>
-          </section>
-        }
-      />
-    </Routes>
+    <ErrorBoundary resetKey={pathname}>
+      <Routes>
+        <Route index element={<CatalogPage />} />
+        <Route path="register" element={<RegisterPage />} />
+        <Route path="manifests/new" element={<NewManifestPage />} />
+        <Route path="workloads/:name" element={<WorkloadPage />} />
+        <Route path="workloads/:name/:section" element={<WorkloadPage />} />
+        <Route path="operations" element={<OperationsPage />} />
+        <Route path="jobs/:id" element={<JobPage />} />
+        <Route path="platform" element={<PlatformPage />} />
+        <Route path="costs" element={<CostsPage />} />
+        <Route path="audit" element={<AuditPage />} />
+        <Route path="observability" element={<ObservabilityPage />} />
+        <Route
+          path="*"
+          element={
+            <section>
+              <h1>Page not found</h1>
+              <p>This address does not belong to the portal.</p>
+            </section>
+          }
+        />
+      </Routes>
+    </ErrorBoundary>
   );
 }

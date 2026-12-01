@@ -153,7 +153,7 @@ test('hostile text is never interpreted', async ({ page }) => {
   await page.getByRole('button', { name: 'Review this draft' }).click();
   await expect(page.getByText('Validation rejected the draft')).toBeVisible();
   await expect(page.locator('main img, main script')).toHaveCount(0);
-  await expect(page).toHaveTitle('Fabric developer portal');
+  await expect(page).toHaveTitle('New manifest – Fabric developer portal');
 });
 
 test.describe('a page of another origin', () => {

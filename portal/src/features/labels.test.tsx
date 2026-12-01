@@ -59,6 +59,36 @@ describe('what the portal claims', () => {
     expect(screen.getByText(/no statement about resources in Azure/)).toBeVisible();
   });
 
+  it('marks an evaluation of an earlier version, so an old decision is not read as current', async () => {
+    const allowed = { ...evaluation, decision: 'allowed', findings: [] };
+    const current = { ...allowed, id: correlation.replace('ba', 'bb'), stream_version: 2 };
+    fakeApi({
+      ...workload,
+      'GET /v1/workloads/ledger/execution': () => json(200, execution('succeeded', 2, 2)),
+      'GET /v1/session': () => json(200, entra(['reader', 'governance_reader'])),
+      'GET /v1/workloads/ledger/policy-evaluations': () =>
+        json(200, { items: [{ sequence: 1, evaluation: allowed }, { sequence: 2, evaluation: current }], next_after: null }),
+      'GET /v1/workloads/ledger/policy-exceptions': () => json(200, { items: [], next_after: null }),
+    });
+    open('/workloads/ledger/governance');
+    const old = await screen.findByRole('article', { name: 'Evaluation of version 1' });
+    expect(await within(old).findByText('Superseded by a newer version')).toBeVisible();
+    const latest = screen.getByRole('article', { name: 'Evaluation of version 2' });
+    expect(within(latest).queryByText('Superseded by a newer version')).toBeNull();
+    expect(screen.getByText(/checks age, policy and exceptions again/)).toBeVisible();
+  });
+
+  it('does not claim that no allocation ran when a scope has no rows', async () => {
+    fakeApi({
+      'GET /v1/session': () => json(200, entra(['cost_reader'])),
+      'GET /v1/teams/ledger-team/costs': () => json(200, { items: [], next_after: null }),
+      'GET /v1/teams/ledger-team/budgets': () => json(200, { items: [], next_after: null }),
+    });
+    open('/costs');
+    expect(await screen.findByText(/No allocated cost is recorded for this scope and month/)).toBeVisible();
+    expect(screen.queryByText(/No allocation run covers this month/)).toBeNull();
+  });
+
   it('labels costs as synthetic and missing months as unknown', async () => {
     fakeApi({
       'GET /v1/session': () => json(200, entra(['cost_reader'])),

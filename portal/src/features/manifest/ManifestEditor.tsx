@@ -34,12 +34,16 @@ export function ManifestEditor({ initial, recorded, send, onRecorded, onReload }
   const deferred = useDeferredValue(text);
   const draft = useMemo(() => inspect(deferred), [deferred]);
   const area = useRef<HTMLTextAreaElement>(null);
+  // A reset does not stop a request, so its answer can arrive after the text has changed.
+  const latest = useRef(initial);
   const [preview, setPreview] = useState<{ command: Command; manifest: Manifest } | null>(null);
   const [confirming, setConfirming] = useState(false);
 
   const validate = useMutation({
     mutationFn: (yaml: string) => api.validate(yaml),
-    onSuccess: ({ data }, yaml) => setPreview({ command: { id: newId(), yaml }, manifest: data.manifest }),
+    onSuccess: ({ data }, yaml) => {
+      if (yaml === latest.current) setPreview({ command: { id: newId(), yaml }, manifest: data.manifest });
+    },
   });
   const submit = useMutation({
     mutationFn: (command: Command) => send(command),
@@ -52,6 +56,7 @@ export function ManifestEditor({ initial, recorded, send, onRecorded, onReload }
   });
 
   const edit = (value: string) => {
+    latest.current = value;
     setText(value);
     setPreview(null);
     validate.reset();

@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { execution, fakeApi, json, recorded, refusal, type Answer } from '../../test/fake-api';
 import { open } from '../../test/render';
 
@@ -89,6 +89,22 @@ describe('the manifest editor', () => {
     await change(user);
     await user.type(screen.getByLabelText('Manifest (YAML)'), '#');
     expect(screen.queryByRole('region', { name: 'Preview' })).toBeNull();
+  });
+
+  it('ignores a validation answer for text that has changed since', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    const api = workload(() => json(200, recorded(4)));
+    const user = open('/workloads/ledger/manifest');
+    const area = await screen.findByLabelText('Manifest (YAML)');
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    await user.click(screen.getByRole('button', { name: 'Validate with the platform' }));
+    await user.type(area, '#');
+    answer(json(200, { schema_valid: true, recorded: false, manifest: recorded(0, 'ledger-team', 'staging').manifest }));
+    // The editor is ready for the new text, and nothing offers to submit the old one.
+    expect(await screen.findByRole('button', { name: 'Validate with the platform' })).toBeEnabled();
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    expect(screen.queryByRole('region', { name: 'Preview' })).toBeNull();
+    expect(api.sent('PUT', path)).toHaveLength(0);
   });
 
   it('explains a concurrent change and loads the current version on request', async () => {
