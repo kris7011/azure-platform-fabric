@@ -205,6 +205,15 @@ mod tests {
                 "http://127.0.0.1:8080/portal",
             ),
             ("the secret team: ledger", "the secret team: ledger"),
+            // An at sign belongs to the address only within it.
+            (
+                "http://localhost:8080/portal ask team@example.com",
+                "http://localhost:8080/portal ask team@example.com",
+            ),
+            (
+                r#"{"url":"http://api:8080/x","mail":"team@example.com"}"#,
+                r#"{"url":"http://api:8080/x","mail":"team@example.com"}"#,
+            ),
             ("mailto:team@example.com", "mailto:team@example.com"),
         ] {
             assert_eq!(redact(input), expected, "{input}");

@@ -205,17 +205,21 @@ async fn execution(state: &AppState, id: CorrelationId, name: Slug) -> Result<Fa
         .await
         .map_err(failed)?
         .ok_or_else(|| id.error(ErrorKind::WorkloadNotFound))?;
-    let (job, attempts) = match execution.job_id {
-        None => (None, Vec::new()),
+    let job = match execution.job_id {
+        None => None,
+        Some(id) => state.database.job(id).await.map_err(failed)?,
+    };
+    let attempts = match &job {
+        None => Vec::new(),
         Some(job) => {
             let size = PageSize::new(ATTEMPTS).expect("the constant is a valid page size");
-            let mut attempts = state
+            // Generations count from one, and only the newest attempts explain the current state.
+            let before = (job.attempt_count - i64::from(ATTEMPTS)).max(0);
+            state
                 .database
-                .attempts(job, 0, size)
+                .attempts(job.job_id, before, size)
                 .await
-                .map_err(failed)?;
-            attempts.truncate(size.limit());
-            (state.database.job(job).await.map_err(failed)?, attempts)
+                .map_err(failed)?
         }
     };
     Ok(Facts::Execution {
